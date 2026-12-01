@@ -58,30 +58,6 @@ export default function Navbar() {
     };
   }, [isOpen]);
 
-  const scrollToElement = (id: string) => {
-  const element = document.getElementById(id);
-
-  if (!element) return false;
-
-  const y =
-    element.getBoundingClientRect().top +
-    window.pageYOffset -
-    80;
-
-  if (/Android/i.test(navigator.userAgent)) {
-    window.scrollTo(0, y);
-  } else {
-    window.scrollTo({
-      top: y,
-      behavior: "smooth",
-    });
-  }
-
-  setActiveSection(id);
-
-  return true;
-};
-
  const scrollToSection = (id: string) => {
   setIsOpen(false);
 

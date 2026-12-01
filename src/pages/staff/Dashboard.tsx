@@ -1,11 +1,8 @@
 import {
   Users,
   FolderKanban,
-  FileUp,
   Clock,
-  CreditCard,
   Receipt,
-  Loader2,
 } from "lucide-react";
 
 import { Link } from "react-router-dom";
