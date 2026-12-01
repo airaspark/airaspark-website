@@ -7,10 +7,9 @@ import {
   Milestone,
   Files,
   FileCheck,
-  ScrollText,
   Receipt,
-  Award,
   Star,
+  Contact,
 } from "lucide-react";
 
 import ProtectedRoute from "@/routes/ProtectedRoute";
@@ -56,6 +55,14 @@ import CustomerInvoices from "@/pages/customer/Invoices";
 import StaffInvoices from "@/pages/staff/Invoices";
 import StaffCustomers from "@/pages/staff/Customers";
 import Reviews from "@/pages/admin/Reviews";
+import Employees from "@/pages/admin/Employees";
+import EmployeeScan from "@/pages/EmployeeScan";
+import EmployeeHome from "@/pages/employee/Home";
+import EmployeeQrScanner from "@/pages/EmployeeQrScanner";
+import EmployeeApproval from "@/pages/EmployeeApproval";
+import EmployeeSessions from "@/pages/employee/Sessions";
+import EmployeeLoginHistory from "@/pages/employee/LoginHistory";
+import Authenticator from "@/pages/portal/Authenticator";
 
 const customerNav = [
   { label: "Dashboard", path: "/customer/dashboard", icon: LayoutDashboard },
@@ -82,6 +89,7 @@ const staffNav = [
   
   
   { label: "Invoices", path: "/staff/invoices", icon: FileText },
+  { label: "Employees", path: "/staff/employees", icon: Contact },
 ];
 
 const adminNav = [
@@ -90,6 +98,8 @@ const adminNav = [
   { label: "Customers", path: "/admin/customers", icon: FolderKanban },
 
   { label: "Staff", path: "/admin/staff", icon: FolderKanban },
+
+  { label: "Employees", path: "/admin/employees", icon: Contact },
 
   {
     label: "Daily Reports",
@@ -138,6 +148,14 @@ export default function AppRoutes() {
           }
         />
       </Route>
+
+      <Route path="/employee/scan/:reference" element={<EmployeeScan />} />
+      <Route path="/employee/scan-login" element={<EmployeeQrScanner />} />
+      <Route path="/employee/approve/:challengeId" element={<EmployeeApproval />} />
+      <Route path="/employee/sessions" element={<EmployeeSessions />} />
+      <Route path="/employee/authenticator" element={<Authenticator />} />
+      <Route path="/employee/history" element={<EmployeeLoginHistory />} />
+      <Route path="/employee" element={<EmployeeHome />} />
 
       {/* Role redirect hub */}
       <Route path="/portal" element={<RoleRedirect />} />
@@ -226,6 +244,8 @@ export default function AppRoutes() {
 <Route path="receipts" element={<StaffReceipts />} />
         <Route path="documents" element={<PlaceholderPage title="Documents" />} />
         <Route path="invoices" element={<StaffInvoices />} />
+        <Route path="employees" element={<Employees />} />
+        <Route path="authenticator" element={<Authenticator />} />
         <Route path="profile" element={<PortalProfile />} />
         <Route path="settings" element={<PortalSettings />} />
         <Route path="change-password" element={<ChangePassword />} />
@@ -251,6 +271,8 @@ export default function AppRoutes() {
   <Route path="customers" element={<Customers />} />
   <Route path="customers/:id" element={<CustomerProfile />} />
   <Route path="staff" element={<Staff />} />
+  <Route path="employees" element={<Employees />} />
+  <Route path="authenticator" element={<Authenticator />} />
   <Route
 
   path="daily-reports"

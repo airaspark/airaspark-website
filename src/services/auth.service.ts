@@ -25,7 +25,9 @@ import {
   getRecaptchaVerifier,
   clearRecaptchaVerifier,
   db,
+  appCheck,
 } from "@/firebase";
+import { getToken } from "firebase/app-check";
 
 import {
   upsertUserFromAuth,
@@ -211,7 +213,7 @@ export async function signInWithPortalId(
 
   const resp = await fetch('/api/auth/login', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...(appCheck ? { "X-Firebase-AppCheck": (await getToken(appCheck)).token } : {}) },
     body: JSON.stringify({ portalId: login, password }),
   });
 
@@ -362,6 +364,12 @@ export async function changeUserPassword(
 
 export async function signOut(): Promise<void> {
   clearRecaptchaVerifier();
+  const claimSession=auth.currentUser?await auth.currentUser.getIdTokenResult().then(result=>typeof result.claims.employeeSessionId==="string"?result.claims.employeeSessionId:null).catch(()=>null):null;
+  const sessionId=claimSession||sessionStorage.getItem("airaspark_employee_session");
+  if(auth.currentUser&&sessionId){
+    try{await fetch(`/api/employee-login/sessions/${encodeURIComponent(sessionId)}/revoke`,{method:"POST",headers:{Authorization:`Bearer ${await auth.currentUser.getIdToken()}`}});}catch{/* local sign-out still proceeds if the server is unavailable */}
+  }
+  sessionStorage.removeItem("airaspark_employee_session");
   await firebaseSignOut(auth);
 }
 

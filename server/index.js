@@ -15,6 +15,8 @@ import customerReceiptRoutes from "./api/receipts.js";
 import dashboardRoutes from "./api/dashboard.js";
 import staffDashboardRoutes from "./api/staffDashboard.js";
 import staffCustomersRoutes from "./api/staffCustomers.js";
+import employeeRoutes from "./api/employees.js";
+import employeeLoginRoutes from "./api/employeeLogin.js";
 
 dotenv.config();
 
@@ -52,6 +54,8 @@ app.use("/api/payments", paymentRoutes);
 app.use("/api/dashboard", dashboardRoutes);
 app.use("/api/dashboard", staffDashboardRoutes);
 app.use("/api/staff", staffCustomersRoutes);
+app.use("/api/employees", employeeRoutes);
+app.use("/api/employee-login", employeeLoginRoutes);
 
 // ==============================
 

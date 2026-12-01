@@ -10,7 +10,8 @@ import {
 import { onAuthStateChanged } from "firebase/auth";
 import { auth as firebaseAuth } from "@/firebase";
 import { getUserProfile } from "@/services/user.service";
-import { setAuthPersistence } from "@/services/auth.service";
+import { setAuthPersistence, signOut } from "@/services/auth.service";
+import { checkEmployeeSession, registerEmployeeSession } from "@/services/employee.service";
 import { getRememberMePreference } from "@/utils/session";
 import type { UserProfile, UserRole } from "@/types";
 
@@ -82,6 +83,24 @@ console.log("Firestore Profile:", profile);
       unsubscribe();
     };
   }, []);
+
+  useEffect(() => {
+    if (!user || user.role === "customer") return;
+    let live = true;
+    let timer: number | undefined;
+    void registerEmployeeSession().then(() => {
+      if (!live) return;
+      timer = window.setInterval(() => {
+        void checkEmployeeSession().then((active) => {
+          if (live && active === false) void signOut();
+        }).catch(() => { /* keep the session during transient network errors */ });
+      }, 20000);
+    }).catch((error) => {
+      if (error instanceof Error && error.message.toLowerCase().includes("session was revoked")) void signOut();
+      /* only linked active employees have AEIS sessions */
+    });
+    return () => { live = false; if (timer) window.clearInterval(timer); };
+  }, [user?.uid, user?.role]);
 
   const hasRole = useCallback(
     (...roles: UserRole[]) => {

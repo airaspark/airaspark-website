@@ -1,8 +1,14 @@
 import express from 'express';
 import bcrypt from 'bcryptjs';
+import { createHash } from 'node:crypto';
+import { Timestamp } from 'firebase-admin/firestore';
+import { getAppCheck } from 'firebase-admin/app-check';
 import { auth, firestore } from '../firebaseAdmin.js';
 
 const router = express.Router();
+const digest=(value)=>createHash("sha256").update(String(value)).digest("hex");
+async function allowPortalAttempt(req,portalId){const id=digest(`portal:${req.ip||req.socket?.remoteAddress||"unknown"}:${String(portalId).toUpperCase()}`);const ref=firestore.collection("employeeLoginRateLimits").doc(id);const now=Date.now();return firestore.runTransaction(async tx=>{const snap=await tx.get(ref);const data=snap.data()||{};const fresh=Number(data.startedAt||0)&&now-Number(data.startedAt)<10*60_000;const startedAt=fresh?Number(data.startedAt):now;const count=fresh?Number(data.count||0)+1:1;tx.set(ref,{startedAt,count,expiresAt:Timestamp.fromMillis(startedAt+20*60_000)});return count<=10;});}
+
 
 function normalizePortalId(id) {
   return (id || '').trim().toUpperCase();
@@ -10,12 +16,14 @@ function normalizePortalId(id) {
 
 router.post('/login', async (req, res) => {
   try {
+    if(process.env.REQUIRE_APPCHECK==="true"){const token=req.header("X-Firebase-AppCheck");if(!token)return res.status(401).json({success:false,message:"App Check token required."});try{await getAppCheck().verifyToken(token);}catch{return res.status(401).json({success:false,message:"Invalid App Check token."});}}
     const { portalId, password } = req.body || {};
     if (!portalId || !password) {
       return res.status(400).json({ success: false, message: 'portalId and password are required' });
     }
 
     const loginId = normalizePortalId(portalId);
+    if(!await allowPortalAttempt(req,loginId))return res.status(429).json({success:false,message:"Too many sign-in attempts. Wait ten minutes and try again."});
     let collectionName = null;
     let idField = null;
 
@@ -124,6 +132,13 @@ if (!valid) {
         // non-fatal
         console.error('Failed to update firebaseUid mapping:', e);
       }
+    }
+
+    // A custom token does not run the Firebase TOTP resolver flow. Require enrolled MFA users
+    // to use email or Google sign-in, which completes the second-factor challenge in the SDK.
+    const accountRecord = await auth.getUser(targetUid);
+    if (accountRecord.multiFactor?.enrolledFactors?.length) {
+      return res.status(403).json({ success: false, code: "MFA_REQUIRED", message: "This account has authenticator MFA enabled. Sign in with email or Google to verify your six-digit code." });
     }
 
     // Create custom token

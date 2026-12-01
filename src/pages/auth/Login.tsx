@@ -1,4 +1,9 @@
-import { useState, useEffect, type FormEvent } from "react";
+import { useState, useEffect, useRef, type FormEvent, type ClipboardEvent, type KeyboardEvent } from "react";
+import { getMultiFactorResolver, TotpMultiFactorGenerator, type MultiFactorError, type MultiFactorResolver } from "firebase/auth";
+import { auth as firebaseAuth } from "@/firebase";
+import { signOut as firebaseSignOut } from "firebase/auth";
+import { recoverySignIn } from "@/services/employeeLogin.service";
+import { upsertUserFromAuth } from "@/services/user.service";
 import { Link, useNavigate, useLocation } from "react-router-dom";
 import { motion } from "motion/react";
 import {
@@ -19,12 +24,12 @@ import { useToast } from "@/hooks/useToast";
 import { ROLE_DASHBOARD_PATHS } from "@/utils/constants";
 import LoadingScreen from "@/components/ui/LoadingScreen";
 
-type LoginTab = "email" | "login";
+type LoginTab = "email" | "login" | "authenticator" | "qr" | "recovery";
 
 export default function Login() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { user, initialized, loading } = useAuth();
+  const { user, initialized, loading, refreshProfile } = useAuth();
   const toast = useToast();
 
   const [tab, setTab] = useState<LoginTab>("email");
@@ -35,8 +40,15 @@ export default function Login() {
   const [password, setPassword] = useState("");
   const [loginId, setLoginId] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
+  const [recoveryCode, setRecoveryCode] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [showLoginPassword, setShowLoginPassword] = useState(false);
+  const [mfaResolver, setMfaResolver] = useState<MultiFactorResolver | null>(null);
+  const [mfaCode, setMfaCode] = useState("");
+  const [mfaMessage, setMfaMessage] = useState("");
+  const [mfaDigits, setMfaDigits] = useState(["", "", "", "", "", ""]);
+  const mfaInputRefs = useRef<Array<HTMLInputElement | null>>([]);
+  const [touchDevice] = useState(() => typeof window !== "undefined" && window.matchMedia("(max-width: 640px)").matches);
 
   const from =
     (location.state as { from?: { pathname: string } })?.from?.pathname ??
@@ -54,7 +66,7 @@ export default function Login() {
     }
 
     if (user && user.role === "pending") {
-      navigate("/link-account", { replace: true });
+      navigate(from ?? "/link-account", { replace: true });
     }
   }, [user, initialized, loading, from, navigate]);
 
@@ -74,17 +86,49 @@ export default function Login() {
     navigate(dest, { replace: true });
   }
 
+  function beginTotpChallenge(error: unknown): boolean {
+    if (!error || typeof error !== "object" || !("code" in error) || error.code !== "auth/multi-factor-auth-required") return false;
+    setMfaMessage("");
+    setMfaCode("");
+    setMfaDigits(["", "", "", "", "", ""]);
+    setMfaResolver(getMultiFactorResolver(firebaseAuth, error as MultiFactorError));
+    return true;
+  }
+
+  async function handleTotpChallenge(event: FormEvent) {
+    event.preventDefault();
+    if (!mfaResolver) return;
+    const factor = mfaResolver.hints.find((hint) => hint.factorId === TotpMultiFactorGenerator.FACTOR_ID);
+    if (!factor) { setMfaMessage("This account does not have a supported TOTP factor."); return; }
+    setSubmitting(true); setMfaMessage("");
+    try {
+      const assertion = TotpMultiFactorGenerator.assertionForSignIn(factor.uid, mfaCode.trim());
+      const result = await mfaResolver.resolveSignIn(assertion);
+      const profile = await upsertUserFromAuth(result.user.uid, { email: result.user.email, phone: result.user.phoneNumber, displayName: result.user.displayName, photoURL: result.user.photoURL });
+      await refreshProfile();
+      setMfaResolver(null);
+      redirectAfterLogin(profile.role);
+    } catch (error) {
+      const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
+      setMfaMessage(code.includes("expired") ? "That authenticator code has expired. Enter the current six-digit code and try again." : code.includes("invalid-verification-code") || code.includes("invalid-argument") ? "That authenticator code is invalid. Check the current six-digit code and try again." : error instanceof Error ? error.message : "The authenticator code was not accepted.");
+      setMfaDigits(["", "", "", "", "", ""]); setMfaCode(""); mfaInputRefs.current[0]?.focus();
+    }
+    finally { setSubmitting(false); }
+  }
+
   async function handleGoogleLogin() {
     setSubmitting(true);
     try {
       const profile = await signInWithGoogle(rememberMe);
+      await refreshProfile();
       toast.success("Signed in with Google");
       if (profile.role === "pending") {
-        navigate("/link-account", { replace: true });
+        navigate(from ?? "/link-account", { replace: true });
       } else {
         redirectAfterLogin(profile.role);
       }
     } catch (err) {
+      if (beginTotpChallenge(err)) return;
       toast.error(err instanceof Error ? err.message : "Google sign-in failed");
     } finally {
       setSubmitting(false);
@@ -96,17 +140,31 @@ export default function Login() {
     setSubmitting(true);
     try {
       const profile = await signInWithEmail(email, password, rememberMe);
+      if (tab === "authenticator") {
+        await firebaseSignOut(firebaseAuth);
+        toast.error("Authenticator MFA is not enrolled for this account.");
+        return;
+      }
+      await refreshProfile();
       toast.success("Welcome back!");
       if (profile.role === "pending") {
-        navigate("/link-account", { replace: true });
+        navigate(from ?? "/link-account", { replace: true });
       } else {
         redirectAfterLogin(profile.role);
       }
     } catch (err) {
+      if (beginTotpChallenge(err)) return;
       toast.error(err instanceof Error ? err.message : "Invalid email or password");
     } finally {
       setSubmitting(false);
     }
+  }
+
+  async function handleRecoveryLogin(event: FormEvent) {
+    event.preventDefault(); setSubmitting(true);
+    try { const profile=await recoverySignIn(loginId,loginPassword,recoveryCode); await refreshProfile(); toast.success("Recovery code accepted."); redirectAfterLogin(profile.role); }
+    catch(error){toast.error(error instanceof Error?error.message:"Recovery sign-in failed.");}
+    finally{setSubmitting(false);}
   }
 
   async function handleLoginId(e: FormEvent) {
@@ -118,9 +176,15 @@ export default function Login() {
         loginPassword,
         rememberMe
       );
+      await refreshProfile();
       toast.success("Welcome back!");
       redirectAfterLogin(profile.role);
     } catch (err) {
+      if (err instanceof Error && err.message.toLowerCase().includes("authenticator mfa")) {
+        setTab("recovery");
+        toast.error(err.message);
+        return;
+      }
       if (err instanceof Error && err.message === "FIRST_LOGIN") {
         navigate("/staff/complete-profile");
         return;
@@ -146,13 +210,25 @@ export default function Login() {
     >
       <div className="mb-6">
         <h2 className="text-2xl font-display font-bold text-[var(--portal-text)]">
-          Sign In
+          {mfaResolver ? "Verify your sign-in" : "Sign In"}
         </h2>
         <p className="text-sm text-[var(--portal-muted)] mt-1">
-          Access your AiraSpark portal account
+          {mfaResolver ? "Enter the current six-digit code from your authenticator." : "Access your AiraSpark portal account"}
         </p>
       </div>
 
+      {touchDevice && !mfaResolver && <button type="button" onClick={() => navigate("/employee/scan-login")} className="mb-5 w-full rounded-xl bg-[var(--portal-accent)] px-4 py-3 font-semibold text-white">Scan Employee ID</button>}
+
+      {mfaResolver && <form onSubmit={handleTotpChallenge} className="space-y-5 rounded-xl border border-[var(--portal-border)] p-4 sm:p-6">
+        <div><h3 className="text-lg font-semibold text-[var(--portal-text)]">AiraSpark Authenticator</h3><p className="mt-1 text-sm text-[var(--portal-muted)]">Enter your six-digit verification code.</p></div>
+        <div className="flex justify-center gap-2 sm:gap-3" onPaste={(event: ClipboardEvent<HTMLDivElement>) => { const digits=event.clipboardData.getData("text").replace(/\D/g,"").slice(0,6).split(""); if(digits.length){event.preventDefault();const next=Array.from({length:6},(_,i)=>digits[i]||"");setMfaDigits(next);setMfaCode(next.join(""));mfaInputRefs.current[Math.min(digits.length,5)]?.focus();} }}>
+          {mfaDigits.map((digit,index)=><input key={index} ref={node=>{mfaInputRefs.current[index]=node;}} aria-label={`Verification digit ${index+1}`} value={digit} onChange={event=>{const value=event.target.value.replace(/\D/g,"").slice(-1);const next=[...mfaDigits];next[index]=value;setMfaDigits(next);setMfaCode(next.join(""));if(value&&index<5)mfaInputRefs.current[index+1]?.focus();}} onKeyDown={(event:KeyboardEvent<HTMLInputElement>)=>{if(event.key==="Backspace"&&!mfaDigits[index]&&index>0)mfaInputRefs.current[index-1]?.focus();}} inputMode="numeric" autoComplete={index===0?"one-time-code":"off"} pattern="[0-9]?" maxLength={1} required className="h-12 w-10 rounded-lg border border-[var(--portal-border)] bg-[var(--portal-card)] text-center font-mono text-xl text-[var(--portal-text)] outline-none focus:border-[var(--portal-accent)] sm:h-14 sm:w-12"/>)}
+        </div>
+        {mfaMessage && <p role="alert" className="text-sm text-red-300">{mfaMessage}</p>}
+        <button disabled={submitting || mfaCode.length !== 6} className="portal-btn-primary w-full">{submitting ? "Verifying…" : "Verify"}<ArrowRight className="h-4 w-4"/></button>
+        <button type="button" onClick={() => { setMfaResolver(null); setMfaCode(""); }} className="w-full py-2 text-sm text-[var(--portal-muted)]">Cancel</button>
+      </form>}
+      {!mfaResolver && <>
       <button
         onClick={handleGoogleLogin}
         disabled={submitting}
@@ -173,18 +249,14 @@ export default function Login() {
         </div>
       </div>
 
-      <div className="flex gap-1 p-1 rounded-xl bg-white/5 mb-6">
+      <div className="flex gap-1 overflow-x-auto p-1 rounded-xl bg-white/5 mb-6">
         <button className={tabClass("email")} onClick={() => setTab("email")}>
           <Mail className="w-3.5 h-3.5 inline mr-1" />
           Email
         </button>
-        <button
-          className={tabClass("login")}
-          onClick={() => setTab("login")}
-        >
-          <UserCircle className="w-3.5 h-3.5 inline mr-1" />
-          Login ID
-        </button>
+        <button className={tabClass("login")} onClick={() => setTab("login")}><UserCircle className="w-3.5 h-3.5 inline mr-1" />Login ID</button>
+        <button className={tabClass("authenticator")} onClick={() => setTab("authenticator")}>Authenticator Code</button>
+        <button className={tabClass("qr")} onClick={() => navigate("/employee/scan-login")}>Scan Employee ID</button>
       </div>
 
       <label className="flex items-center gap-2 mb-4 cursor-pointer">
@@ -197,12 +269,13 @@ export default function Login() {
         <span className="text-sm text-[var(--portal-muted)]">Remember me</span>
       </label>
 
-      {tab === "email" && (
+      {(tab === "email" || tab === "authenticator") && (
         <form onSubmit={handleEmailLogin} className="space-y-4">
+          {tab === "authenticator" && <div className="rounded-xl border border-[var(--portal-border)] p-3"><p className="font-medium text-[var(--portal-text)]">Step 1: Verify account credentials</p><p className="mt-1 text-xs text-[var(--portal-muted)]">Firebase will ask for your authenticator code in Step 2.</p></div>}
           <div>
             <label className="portal-label">Email</label>
             <div className="relative">
-             
+
               <input
                 type="email"
                 required
@@ -216,7 +289,7 @@ export default function Login() {
           <div>
             <label className="portal-label">Password</label>
             <div className="relative">
-          
+
               <input
                 type={showPassword ? "text" : "password"}
                 required
@@ -262,12 +335,12 @@ export default function Login() {
               placeholder="Enter your Login ID"
             />
           </div>
-         
+
  <div>
   <label className="portal-label">Password</label>
 
   <div className="relative">
-   
+
     <input
       type={showLoginPassword ? "text" : "password"}
       required
@@ -297,6 +370,9 @@ export default function Login() {
         </form>
       )}
 
+      {tab === "recovery" && <form onSubmit={handleRecoveryLogin} className="space-y-4"><p className="text-sm text-[var(--portal-muted)]">Use one unused recovery code after your portal password.</p><label className="block"><span className="portal-label">Login ID</span><input value={loginId} onChange={e=>setLoginId(e.target.value.toUpperCase())} required className="portal-input font-mono" placeholder="ADM-… or STF-…"/></label><label className="block"><span className="portal-label">Password</span><input type="password" value={loginPassword} onChange={e=>setLoginPassword(e.target.value)} required className="portal-input"/></label><label className="block"><span className="portal-label">Recovery code</span><input value={recoveryCode} onChange={e=>setRecoveryCode(e.target.value.toUpperCase())} required autoComplete="one-time-code" className="portal-input font-mono tracking-widest" placeholder="20-character code"/></label><button disabled={submitting} className="portal-btn-primary w-full">{submitting?"Verifying…":"Use recovery code"}<ArrowRight className="h-4 w-4"/></button></form>}
+      {tab === "login" && <button type="button" onClick={()=>setTab("recovery")} className="mt-3 w-full text-center text-xs text-[var(--portal-accent)] underline">Use a recovery code</button>}
+      </>}
       <p className="mt-6 text-center text-sm text-[var(--portal-muted)]">
         Need help?{" "}
         <a

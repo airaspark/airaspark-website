@@ -1,0 +1,11 @@
+import { auth, appCheck } from "@/firebase";
+import { getToken } from "firebase/app-check";
+import { signInWithCustomToken } from "firebase/auth";
+import { upsertUserFromAuth } from "@/services/user.service";
+import { registerEmployeeSession } from "@/services/employee.service";
+async function jsonRequest<T>(url:string,init:RequestInit={}):Promise<T>{const check=appCheck?await getToken(appCheck):null;const response=await fetch(url,{credentials:"same-origin",...init,headers:{"Content-Type":"application/json",...(check?{"X-Firebase-AppCheck":check.token}:{}),...(init.headers as Record<string,string>||{})}});const body=await response.json();if(!response.ok||!body.success)throw new Error(body.message||"Employee sign-in request failed.");return body as T;}
+export async function createDesktopChallenge(){return jsonRequest<{challengeId:string;qrUrl:string;expiresAt:number}>("/api/employee-login/challenges",{method:"POST"});}
+export async function pollDesktopChallenge(id:string){return jsonRequest<{status:string;requestContext?:string;expiresAt?:number;customToken?:string;employee?:{employeeId:string;fullName:string}}>(`/api/employee-login/challenges/${encodeURIComponent(id)}`);}
+export async function getChallengeContext(id:string){return jsonRequest<{status:string;requestContext:string;expiresAt:number}>(`/api/employee-login/challenges/${encodeURIComponent(id)}/context`);}
+export async function decideDesktopChallenge(id:string,decision:"approve"|"reject"){const user=auth.currentUser;if(!user)throw new Error("Sign in on this phone first.");const sessionId=await registerEmployeeSession();return jsonRequest<{status:string}>(`/api/employee-login/challenges/${encodeURIComponent(id)}/decision`,{method:"POST",headers:{Authorization:`Bearer ${await user.getIdToken()}`,"X-AEIS-Session":sessionId},body:JSON.stringify({decision})});}
+export async function recoverySignIn(portalId:string,password:string,recoveryCode:string){const result=await jsonRequest<{customToken:string}>("/api/employee-login/recovery-login",{method:"POST",body:JSON.stringify({portalId,password,recoveryCode})});const credential=await signInWithCustomToken(auth,result.customToken);return upsertUserFromAuth(credential.user.uid,{email:credential.user.email,phone:credential.user.phoneNumber,displayName:credential.user.displayName,photoURL:credential.user.photoURL});}

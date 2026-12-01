@@ -9,7 +9,7 @@ import {
   getDocs,
   limit,
 } from "firebase/firestore";
-import { db } from "@/firebase";
+import { auth as firebaseAuth, db } from "@/firebase";
 import { COLLECTIONS } from "@/utils/constants";
 import { serverTimestamp, timestampToIso } from "@/services/idGenerator.service";
 import type { UserProfile, UserRole } from "@/types";
@@ -227,6 +227,11 @@ async function findCustomerMatch(
   return null;
 }
 
+async function getLinkedEmployee(uid:string):Promise<{employeeId:string}|null>{
+  const current=firebaseAuth.currentUser;if(!current||current.uid!==uid)return null;
+  try{const {getMyEmployeeProfile}=await import("@/services/employee.service");const employee=await getMyEmployeeProfile();return employee?{employeeId:employee.employeeId}:null;}catch{return null;}
+}
+
 export async function upsertUserFromAuth(
   uid: string,
   authData: {
@@ -300,6 +305,13 @@ export async function upsertUserFromAuth(
       entityId: staff.data.staffId as string,
       isLinked: true,
     });
+  }
+
+  const employee = await getLinkedEmployee(uid);
+  if(employee){
+    const employeePayload:Partial<UserProfile>={role:"employee",entityId:employee.employeeId,isLinked:true,email:authData.email??existing?.email??null,phone:authData.phone??existing?.phone??null,displayName:authData.displayName??existing?.displayName??null,photoURL:authData.photoURL??existing?.photoURL??null,lastLoginAt:new Date().toISOString()};
+    if(existing){await updateUserProfile(uid,employeePayload);return (await getUserProfile(uid))!;}
+    return createUserProfile(uid,employeePayload);
   }
 
   const customer = await findCustomerMatch(uid, normalizedEmail, normalizedPhone);

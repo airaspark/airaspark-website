@@ -7,6 +7,7 @@ import {
   Settings,
   User,
   KeyRound,
+  ShieldCheck,
   X,
 } from "lucide-react";
 import logo from "@/assets/airaspark-logo.png";
@@ -39,6 +40,7 @@ export default function PortalLayout({
   const accountLinks = [
     { label: "Profile", path: `${basePath}/profile`, icon: User },
     { label: "Settings", path: `${basePath}/settings`, icon: Settings },
+    ...(role === "staff" || role === "admin" ? [{ label: "Authenticator", path: `${basePath}/authenticator`, icon: ShieldCheck }] : []),
     {
       label: "Change Password",
       path: `${basePath}/change-password`,
@@ -57,7 +59,7 @@ export default function PortalLayout({
   }
 
   const roleLabel =
-    role === "admin" ? "Admin" : role === "staff" ? "Staff" : "Customer";
+    role === "admin" ? "Admin" : role === "staff" ? "Staff" : role === "employee" ? "Employee" : "Customer";
 
   return (
     <div className="min-h-screen portal-bg flex">

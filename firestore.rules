@@ -42,6 +42,16 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // Employee records are accessed through authenticated server endpoints.
+    // Admin SDK writes bypass these client rules; no client-supplied role is trusted here.
+    match /employees/{employeeId} {
+      allow read, write: if false;
+    }
+
+    match /identityCounters/{counterId} {
+      allow read, write: if false;
+    }
+
     // ===========================
     // COUNTERS
     // ===========================

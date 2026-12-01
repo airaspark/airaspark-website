@@ -53,6 +53,7 @@ export const DEFAULT_MILESTONE_PERCENTAGES: [number, number, number] = [
 export const ROLE_DASHBOARD_PATHS = {
   admin: "/admin/dashboard",
   staff: "/staff/dashboard",
+  employee: "/employee",
   customer: "/customer/dashboard",
   pending: "/link-account",
 } as const;
