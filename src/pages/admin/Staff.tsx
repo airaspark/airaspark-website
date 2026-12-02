@@ -6,6 +6,7 @@ import EditStaffModal from "@/components/admin/staff/EditStaffModal";
 import ViewStaffModal from "@/components/admin/staff/ViewStaffModal";
 import DeleteStaffModal from "@/components/admin/staff/DeleteStaffModal";
 import StaffTable from "@/components/admin/staff/StaffTable";
+import StaffLoginQrModal from "@/components/admin/staff/StaffLoginQrModal";
 
 import {
   getStaff,
@@ -31,6 +32,7 @@ export default function Staff() {
   const [deleteStaffData, setDeleteStaffData] =
     useState<StaffType | null>(null);
   const [openDeleteModal, setOpenDeleteModal] = useState(false);
+  const [qrStaff, setQrStaff] = useState<StaffType | null>(null);
 
   async function loadStaff() {
     try {
@@ -158,6 +160,7 @@ export default function Staff() {
               setDeleteStaffData(member);
               setOpenDeleteModal(true);
             }}
+            onLoginQr={(member: StaffType) => setQrStaff(member)}
           />
 
         )}
@@ -205,6 +208,12 @@ export default function Staff() {
           setDeleteStaffData(null);
         }}
         onDeleted={loadStaff}
+      />
+
+      <StaffLoginQrModal
+        open={!!qrStaff}
+        staff={qrStaff}
+        onClose={() => setQrStaff(null)}
       />
     </>
   );

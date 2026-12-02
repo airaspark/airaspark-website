@@ -7,13 +7,22 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { onAuthStateChanged } from "firebase/auth";
+import { onAuthStateChanged, type User as FirebaseUser } from "firebase/auth";
 import { auth as firebaseAuth } from "@/firebase";
-import { getUserProfile } from "@/services/user.service";
+import { getUserProfile, upsertUserFromAuth } from "@/services/user.service";
 import { setAuthPersistence, signOut } from "@/services/auth.service";
 import { checkEmployeeSession, registerEmployeeSession } from "@/services/employee.service";
 import { getRememberMePreference } from "@/utils/session";
 import type { UserProfile, UserRole } from "@/types";
+
+async function getAuthenticatedProfile(fbUser: FirebaseUser) {
+  const [storedProfile, token] = await Promise.all([getUserProfile(fbUser.uid), fbUser.getIdTokenResult()]);
+  const trustedRole = token.claims.aeisRole;
+  const profile = !storedProfile && trustedRole === "staff"
+    ? await upsertUserFromAuth(fbUser.uid, { email: fbUser.email, phone: fbUser.phoneNumber, displayName: fbUser.displayName, photoURL: fbUser.photoURL })
+    : storedProfile;
+  return profile && typeof trustedRole === "string" ? { ...profile, role: trustedRole as UserRole } : profile;
+}
 
 interface AuthContextValue {
   user: UserProfile | null;
@@ -37,10 +46,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(null);
       return;
     }
-    const profile = await getUserProfile(fbUser.uid);
-    console.log("Firebase UID:", fbUser.uid);
-console.log("Firestore Profile:", profile);
-    setUser(profile);
+    setUser(await getAuthenticatedProfile(fbUser));
   }, []);
 
   useEffect(() => {
@@ -59,7 +65,7 @@ console.log("Firestore Profile:", profile);
       setLoading(true);
       try {
         if (fbUser) {
-          const profile = await getUserProfile(fbUser.uid);
+          const profile = await getAuthenticatedProfile(fbUser);
           if (mounted) {
             setUser(profile);
           }
@@ -85,7 +91,7 @@ console.log("Firestore Profile:", profile);
   }, []);
 
   useEffect(() => {
-    if (!user || user.role === "customer") return;
+    if (!user || user.role === "customer" || user.role === "pending") return;
     let live = true;
     let timer: number | undefined;
     void registerEmployeeSession().then(() => {

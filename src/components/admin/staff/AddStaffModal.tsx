@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { addDoc, collection, serverTimestamp } from "firebase/firestore";
-import { db } from "@/firebase";
+import StaffLoginQrModal, { type StaffLoginQrTarget } from "@/components/admin/staff/StaffLoginQrModal";
+import { createStaff } from "@/services/staff.service";
 import {
   generateStaffId,
   generateTemporaryPassword,
@@ -20,6 +20,7 @@ export default function AddStaffModal({
   const [referenceName, setReferenceName] = useState("");
   const [status, setStatus] = useState("Active");
   const [loading, setLoading] = useState(false);
+  const [createdStaff, setCreatedStaff] = useState<StaffLoginQrTarget | null>(null);
 
   async function handleCreateStaff() {
     try {
@@ -28,7 +29,7 @@ export default function AddStaffModal({
       const staffId = await generateStaffId();
       const password = generateTemporaryPassword();
 
-      await addDoc(collection(db, "staff"), {
+      const created = await createStaff({
         staffId,
         password,
 
@@ -46,18 +47,10 @@ export default function AddStaffModal({
         googleLinked: false,
         profileCompleted: false,
 
-        createdAt: serverTimestamp(),
       });
-
-      alert(`Staff Created Successfully!
-
-Staff ID : ${staffId}
-
-Password : ${password}`);
-
+      const staffTarget: StaffLoginQrTarget = { id: created.id, staffId, referenceName, temporaryPassword: password, active: status === "Active" };
       onCreated?.();
-      onClose();
-
+      setCreatedStaff(staffTarget);
       setReferenceName("");
       setStatus("Active");
     } catch (err) {
@@ -69,6 +62,8 @@ Password : ${password}`);
   }
 
   if (!open) return null;
+
+  if (createdStaff) return <StaffLoginQrModal open staff={createdStaff} autoGenerate={createdStaff.active} onClose={() => { setCreatedStaff(null); onClose(); }} />;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">

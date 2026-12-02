@@ -370,6 +370,7 @@ export async function signOut(): Promise<void> {
     try{await fetch(`/api/employee-login/sessions/${encodeURIComponent(sessionId)}/revoke`,{method:"POST",headers:{Authorization:`Bearer ${await auth.currentUser.getIdToken()}`}});}catch{/* local sign-out still proceeds if the server is unavailable */}
   }
   sessionStorage.removeItem("airaspark_employee_session");
+  sessionStorage.removeItem("airaspark_employee_session_uid");
   await firebaseSignOut(auth);
 }
 

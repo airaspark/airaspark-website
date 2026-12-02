@@ -1,9 +1,10 @@
 import express from "express";
-import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomUUID, scryptSync } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { Timestamp } from "firebase-admin/firestore";
 import { auth, firestore } from "../firebaseAdmin.js";
 import { getAppCheck } from "firebase-admin/app-check";
+import { consumeRecoveryCode, isActiveSessionRecord } from "../utils/aeisSecurity.js";
 
 const router = express.Router();
 router.use(async(req,res,next)=>{if(process.env.REQUIRE_APPCHECK!=="true")return next();const token=req.header("X-Firebase-AppCheck");if(!token)return res.status(401).json({success:false,message:"App Check token required."});try{await getAppCheck().verifyToken(token);return next();}catch{return res.status(401).json({success:false,message:"Invalid App Check token."});}});
@@ -25,12 +26,27 @@ async function userFromToken(req, res, next) {
   catch { return res.status(401).json({ success:false, message:"Your sign-in session is invalid or expired." }); }
 }
 
-async function requireEmployeeSession(req,res,next){try{const id=req.firebaseUser.employeeSessionId||req.header("X-AEIS-Session");if(!id)return res.status(403).json({success:false,message:"Register this phone session before approving sign-in."});const snap=await firestore.collection("employeeSessions").doc(String(id)).get();if(!snap.exists||snap.data().uid!==req.firebaseUser.uid||snap.data().status!=="active")return res.status(403).json({success:false,message:"This phone session is revoked."});return next();}catch(error){console.error(error);return res.status(500).json({success:false,message:"Could not verify the phone session."});}}
+async function requireEmployeeSession(req,res,next){try{const id=req.firebaseUser.employeeSessionId||req.header("X-AEIS-Session");if(!id)return res.status(403).json({success:false,message:"Register this device session before continuing."});const snap=await firestore.collection("employeeSessions").doc(String(id)).get();if(!snap.exists||!isActiveSessionRecord(snap.data(),req.firebaseUser.uid))return res.status(403).json({success:false,message:"This device session is revoked."});return next();}catch(error){console.error(error);return res.status(500).json({success:false,message:"Could not verify the device session."});}}
 
 async function activeEmployee(uid) {
   const snapshot = await firestore.collection("employees").where("firebaseUid", "==", uid).limit(1).get();
   const item = snapshot.docs[0];
   return item && item.data().status === "active" ? { id:item.id, ...item.data() } : null;
+}
+
+async function trustedPortalRole(uid) {
+  const [adminSnapshot, staffSnapshot, employee, customerSnapshot] = await Promise.all([
+    firestore.collection("admins").where("firebaseUid", "==", uid).limit(1).get(),
+    firestore.collection("staff").where("firebaseUid", "==", uid).limit(1).get(),
+    activeEmployee(uid),
+    firestore.collection("customers").where("firebaseUid", "==", uid).limit(1).get(),
+  ]);
+  const active = record => record && record.active !== false && record.isActive !== false && String(record.status || "active").toLowerCase() === "active";
+  if (adminSnapshot.docs.some(doc => active(doc.data()))) return "admin";
+  if (staffSnapshot.docs.some(doc => active(doc.data()))) return "staff";
+  if (employee) return "employee";
+  if (customerSnapshot.docs.some(doc => active(doc.data()))) return "customer";
+  return "pending";
 }
 
 function requireRecentAuth(req, res) {
@@ -82,7 +98,7 @@ router.get("/challenges/:challengeId", async (req, res) => {
       const employee=await activeEmployee(result.uid); if(!employee || employee.employeeId!==result.employeeId) return res.status(403).json({success:false,message:"Employee is no longer active."});
       const sessionId=randomUUID(); const now=Timestamp.now();
       await firestore.collection("employeeSessions").doc(sessionId).create({sessionId,uid:result.uid,employeeId:employee.employeeId,deviceLabel:"Desktop browser",userAgent:context(req),createdAt:now,lastSeenAt:now,status:"active",source:"desktop_qr"});
-      const customToken=await auth.createCustomToken(result.uid,{employeeSessionId:sessionId,employeeLogin:true});
+      const customToken=await auth.createCustomToken(result.uid,{employeeSessionId:sessionId,aeisRole:await trustedPortalRole(result.uid),employeeLogin:true});
       await firestore.collection("employeeLoginLogs").add({employeeId:employee.employeeId,uid:result.uid,action:"desktop_qr_sign_in",sessionId,createdAt:now});
       res.clearCookie(SESSION_COOKIE,{path:"/api/employee-login"});
       return res.json({success:true,status:"approved",customToken,employee:{employeeId:employee.employeeId,fullName:employee.fullName}});
@@ -103,18 +119,53 @@ router.post("/challenges/:challengeId/decision", userFromToken, requireEmployeeS
   }catch(error){console.error("Decide employee challenge failed:",error);return res.status(500).json({success:false,message:"Could not update the login request."});}
 });
 
-router.post("/recovery-codes",userFromToken,async(req,res)=>{
+router.post("/recovery-codes",userFromToken,requireEmployeeSession,async(req,res)=>{
   try{if(!requireRecentAuth(req,res))return;if(!await rateLimit(`recovery-generation:${req.firebaseUser.uid}`,4,60*60_000))return res.status(429).json({success:false,message:"Recovery codes can only be regenerated a few times per hour."});const employee=await activeEmployee(req.firebaseUser.uid);if(!employee)return res.status(403).json({success:false,message:"An active employee profile is required."});const account=await auth.getUser(req.firebaseUser.uid);if(!account.multiFactor?.enrolledFactors?.some(f=>f.factorId==="totp"))return res.status(409).json({success:false,message:"Enroll TOTP before creating recovery codes."});const codes=Array.from({length:10},()=>randomBytes(10).toString("hex").toUpperCase());const stored=codes.map((code)=>{const salt=randomBytes(16).toString("hex");return {salt,hash:scryptSync(code,salt,32).toString("hex"),usedAt:null};});await firestore.collection("employeeRecoveryCodes").doc(req.firebaseUser.uid).set({uid:req.firebaseUser.uid,employeeId:employee.employeeId,codes:stored,generatedAt:Timestamp.now(),updatedAt:Timestamp.now()});return res.json({success:true,codes});}catch(error){console.error("Generate employee recovery codes failed:",error);return res.status(500).json({success:false,message:"Could not create recovery codes."});}
 });
 
 router.post("/recovery-login",async(req,res)=>{
-  try{const portalId=String(req.body?.portalId||"").trim().toUpperCase();const password=String(req.body?.password||"");const supplied=String(req.body?.recoveryCode||"").replace(/[^a-f0-9]/gi,"").toUpperCase();if(!portalId||!password||supplied.length!==20)return res.status(400).json({success:false,message:"Enter your Login ID, password, and a 20-character recovery code."});const account=await findPortalAccount(portalId);if(!account||!account.data.passwordHash||!await bcrypt.compare(password,account.data.passwordHash))return res.status(401).json({success:false,message:"Login ID or password is incorrect."});const uid=account.data.firebaseUid;if(!uid)return res.status(401).json({success:false,message:"This account is not linked to Firebase Authentication."});if(!await rateLimit(`recovery:${uid}:${clientIp(req)}`,5,15*60_000))return res.status(429).json({success:false,message:"Too many recovery attempts. Try again later."});const employee=await activeEmployee(uid);if(!employee)return res.status(403).json({success:false,message:"No active employee identity is linked to this account."});const firebaseUser=await auth.getUser(uid);if(!firebaseUser.multiFactor?.enrolledFactors?.some(f=>f.factorId==="totp"))return res.status(409).json({success:false,message:"Authenticator MFA is not enrolled."});const codeRef=firestore.collection("employeeRecoveryCodes").doc(uid);const consumed=await firestore.runTransaction(async(tx)=>{const snap=await tx.get(codeRef);if(!snap.exists)return false;const record=snap.data();const candidate=supplied;const items=record.codes||[];const index=items.findIndex((item)=>!item.usedAt&&timingSafeEqual(Buffer.from(scryptSync(candidate, item.salt,32).toString("hex")),Buffer.from(item.hash)));if(index<0)return false;items[index]={...items[index],usedAt:Timestamp.now()};tx.update(codeRef,{codes:items,updatedAt:Timestamp.now()});return true;});if(!consumed)return res.status(401).json({success:false,message:"Recovery code is invalid or already used."});const sessionId=randomUUID();const now=Timestamp.now();await firestore.collection("employeeSessions").doc(sessionId).create({sessionId,uid,employeeId:employee.employeeId,deviceLabel:"Recovery sign-in",userAgent:context(req),createdAt:now,lastSeenAt:now,status:"active",source:"recovery_code"});const customToken=await auth.createCustomToken(uid,{employeeSessionId:sessionId,employeeLogin:true});await firestore.collection("employeeLoginLogs").add({employeeId:employee.employeeId,uid,action:"recovery_code_used",sessionId,createdAt:now});return res.json({success:true,customToken,employee:{employeeId:employee.employeeId,fullName:employee.fullName}});}catch(error){console.error("Employee recovery login failed:",error);return res.status(500).json({success:false,message:"Recovery sign-in failed."});}
+  try {
+    const portalId = String(req.body?.portalId || "").trim().toUpperCase();
+    const password = String(req.body?.password || "");
+    const supplied = String(req.body?.recoveryCode || "").replace(/[^a-f0-9]/gi, "").toUpperCase();
+    if (!portalId || !password || supplied.length !== 20) return res.status(400).json({ success: false, message: "Enter your Login ID, password, and a 20-character recovery code." });
+    const account = await findPortalAccount(portalId);
+    if (!account || !account.data.passwordHash || !await bcrypt.compare(password, account.data.passwordHash)) return res.status(401).json({ success: false, message: "Login ID or password is incorrect." });
+    const uid = account.data.firebaseUid;
+    if (!uid) return res.status(401).json({ success: false, message: "This account is not linked to Firebase Authentication." });
+    if (!await rateLimit(`recovery:${uid}:${clientIp(req)}`, 5, 15 * 60_000)) return res.status(429).json({ success: false, message: "Too many recovery attempts. Try again later." });
+    const employee = await activeEmployee(uid);
+    if (!employee) return res.status(403).json({ success: false, message: "No active employee identity is linked to this account." });
+    const firebaseUser = await auth.getUser(uid);
+    if (!firebaseUser.multiFactor?.enrolledFactors?.some(factor => factor.factorId === "totp")) return res.status(409).json({ success: false, message: "Authenticator MFA is not enrolled." });
+    const codeRef = firestore.collection("employeeRecoveryCodes").doc(uid);
+    const consumed = await firestore.runTransaction(async transaction => {
+      const snapshot = await transaction.get(codeRef);
+      if (!snapshot.exists) return false;
+      const updatedCodes = consumeRecoveryCode(snapshot.data().codes, supplied, Timestamp.now());
+      if (!updatedCodes) return false;
+      transaction.update(codeRef, { codes: updatedCodes, updatedAt: Timestamp.now() });
+      return true;
+    });
+    if (!consumed) return res.status(401).json({ success: false, message: "Recovery code is invalid or already used." });
+    const sessionId = randomUUID();
+    const now = Timestamp.now();
+    await firestore.collection("employeeSessions").doc(sessionId).create({ sessionId, uid, employeeId: employee.employeeId, deviceLabel: "Recovery sign-in", userAgent: context(req), createdAt: now, lastSeenAt: now, status: "active", source: "recovery_code" });
+    const customToken = await auth.createCustomToken(uid, { employeeSessionId: sessionId, aeisRole: await trustedPortalRole(uid), employeeLogin: true });
+    await firestore.collection("employeeLoginLogs").add({ employeeId: employee.employeeId, uid, action: "recovery_code_used", sessionId, createdAt: now });
+    return res.json({ success: true, customToken, employee: { employeeId: employee.employeeId, fullName: employee.fullName } });
+  } catch (error) {
+    console.error("Employee recovery login failed:", error);
+    return res.status(500).json({ success: false, message: "Recovery sign-in failed." });
+  }
 });
 
 router.use(userFromToken);
-router.post("/sessions/register",async(req,res)=>{try{const employee=await activeEmployee(req.firebaseUser.uid);const adminSnapshot=employee?null:await firestore.collection("admins").where("firebaseUid","==",req.firebaseUser.uid).limit(1).get();const admin=adminSnapshot?.docs.find(item=>item.data().active!==false&&item.data().isActive!==false&&String(item.data().status||"active").toLowerCase()==="active");if(!employee&&!admin)return res.status(403).json({success:false,message:"An active employee or administrator account is required."});const id=String(req.body?.sessionId||"");if(!/^[a-f0-9-]{32,40}$/i.test(id))return res.status(400).json({success:false,message:"Invalid device session."});const ref=firestore.collection("employeeSessions").doc(id);const snap=await ref.get();if(snap.exists&&snap.data().status==="revoked")return res.status(403).json({success:false,message:"This device session was revoked. Sign out, then sign in again."});const now=Timestamp.now();const employeeId=employee?.employeeId||admin.data().adminId||"admin";await ref.set({sessionId:id,uid:req.firebaseUser.uid,employeeId,deviceLabel:String(req.body?.deviceLabel||"Employee device").slice(0,80),userAgent:context(req),createdAt:snap.exists?snap.data().createdAt:now,lastSeenAt:now,status:"active",source:snap.exists?(snap.data().source||"firebase_signin"):"firebase_signin"},{merge:true});if(!snap.exists)await firestore.collection("employeeLoginLogs").add({employeeId,uid:req.firebaseUser.uid,action:req.firebaseUser.firebase?.sign_in_second_factor==="totp"?"totp_sign_in":"firebase_sign_in",sessionId:id,userAgent:context(req),createdAt:now});return res.json({success:true,sessionId:id});}catch(error){console.error(error);return res.status(500).json({success:false,message:"Could not register this device."});}});
+router.post("/sessions/register",async(req,res)=>{try{const uid=req.firebaseUser.uid;const tokenSession=typeof req.firebaseUser.employeeSessionId==="string"?req.firebaseUser.employeeSessionId:null;const id=tokenSession||String(req.body?.sessionId||randomUUID());if(!/^[a-f0-9-]{32,40}$/i.test(id))return res.status(400).json({success:false,message:"Invalid device session."});const role=await trustedPortalRole(uid);const ref=firestore.collection("employeeSessions").doc(id);const snap=await ref.get();if(snap.exists&&(snap.data().uid!==uid||snap.data().status!=="active"))return res.status(403).json({success:false,message:"This device session was revoked. Sign in again to create a new session."});if(tokenSession&&!snap.exists)return res.status(403).json({success:false,message:"This device session is no longer valid. Sign in again."});const employee=await activeEmployee(uid);const now=Timestamp.now();const record={sessionId:id,uid,employeeId:employee?.employeeId||null,role,deviceLabel:String(req.body?.deviceLabel||"Employee device").slice(0,80),userAgent:context(req),createdAt:snap.exists?snap.data().createdAt:now,lastSeenAt:now,status:"active",source:snap.exists?(snap.data().source||"firebase_signin"):"firebase_signin"};await ref.set(record,{merge:true});if(!snap.exists&&employee)await firestore.collection("employeeLoginLogs").add({employeeId:employee.employeeId,uid,action:req.firebaseUser.firebase?.sign_in_second_factor==="totp"?"totp_sign_in":"firebase_sign_in",sessionId:id,userAgent:context(req),createdAt:now});const previousRole=String(req.firebaseUser.aeisRole||"");const needsBoundToken=!tokenSession||previousRole!==role;const customToken=needsBoundToken?await auth.createCustomToken(uid,{employeeSessionId:id,aeisRole:role,employeeLogin:!!employee}):null;return res.json({success:true,sessionId:id,customToken,role});}catch(error){console.error(error);return res.status(500).json({success:false,message:"Could not register this device."});}});
+router.use(requireEmployeeSession);
 router.get("/history",requireEmployeeSession,async(req,res)=>{try{const employee=await activeEmployee(req.firebaseUser.uid);if(!employee)return res.status(403).json({success:false,message:"Active employee profile required."});const snapshot=await firestore.collection("employeeLoginLogs").where("employeeId","==",employee.employeeId).orderBy("createdAt","desc").limit(100).get();return res.json({success:true,logs:snapshot.docs.map(doc=>({id:doc.id,...doc.data(),createdAt:doc.data().createdAt?.toDate?.().toISOString?.()||doc.data().createdAt||null}))});}catch(error){console.error(error);return res.status(500).json({success:false,message:"Could not load login history."});}});
 router.get("/sessions",async(req,res)=>{try{const snapshot=await firestore.collection("employeeSessions").where("uid","==",req.firebaseUser.uid).get();return res.json({success:true,sessions:snapshot.docs.map(d=>({id:d.id,...d.data(),createdAt:d.data().createdAt?.toDate?.().toISOString()||null,lastSeenAt:d.data().lastSeenAt?.toDate?.().toISOString()||null})).sort((a,b)=>String(b.lastSeenAt).localeCompare(String(a.lastSeenAt)))});}catch(error){console.error(error);return res.status(500).json({success:false,message:"Could not load device sessions."});}});
+router.post("/sessions/revoke-others",async(req,res)=>{try{const currentId=req.firebaseUser.employeeSessionId||req.header("X-AEIS-Session");if(!currentId)return res.status(403).json({success:false,message:"Current device session is missing."});const snapshot=await firestore.collection("employeeSessions").where("uid","==",req.firebaseUser.uid).get();const targets=snapshot.docs.filter(doc=>doc.id!==currentId&&doc.data().status==="active");for(let offset=0;offset<targets.length;offset+=400){const batch=firestore.batch();for(const doc of targets.slice(offset,offset+400))batch.update(doc.ref,{status:"revoked",revokedAt:Timestamp.now()});await batch.commit();}return res.json({success:true,revokedCount:targets.length});}catch(error){console.error(error);return res.status(500).json({success:false,message:"Could not revoke other device sessions."});}});
 router.post("/sessions/:sessionId/revoke",async(req,res)=>{try{const ref=firestore.collection("employeeSessions").doc(req.params.sessionId);const snap=await ref.get();if(!snap.exists||snap.data().uid!==req.firebaseUser.uid)return res.status(404).json({success:false,message:"Device session not found."});await ref.update({status:"revoked",revokedAt:Timestamp.now()});return res.json({success:true});}catch(error){console.error(error);return res.status(500).json({success:false,message:"Could not revoke this device session."});}});
 router.get("/sessions/:sessionId/check",async(req,res)=>{try{const ref=firestore.collection("employeeSessions").doc(req.params.sessionId);const snap=await ref.get();if(!snap.exists||snap.data().uid!==req.firebaseUser.uid||snap.data().status!=="active")return res.status(403).json({success:false,revoked:true});await ref.update({lastSeenAt:Timestamp.now()});return res.json({success:true,active:true});}catch(error){return res.status(500).json({success:false,message:"Session check failed."});}});
 

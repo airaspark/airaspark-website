@@ -4,6 +4,7 @@ import {
   Trash2,
   CheckCircle,
   XCircle,
+  QrCode,
 } from "lucide-react";
 
 import type { Staff } from "@/services/staff.service";
@@ -13,6 +14,7 @@ interface Props {
   onView: (staff: Staff) => void;
   onEdit: (staff: Staff) => void;
   onDelete: (staff: Staff) => void;
+  onLoginQr: (staff: Staff) => void;
 }
 
 export default function StaffTable({
@@ -20,6 +22,7 @@ export default function StaffTable({
   onView,
   onEdit,
   onDelete,
+  onLoginQr,
 }: Props) {
   return (
     <div className="overflow-hidden rounded-3xl border border-gray-800 bg-gray-900">
@@ -126,6 +129,17 @@ export default function StaffTable({
                     className="text-blue-400 hover:text-blue-300 transition"
                   >
                     <Eye size={19} />
+                  </button>
+
+                  {/* Edit */}
+
+                  <button
+                    onClick={() => onLoginQr(member)}
+                    title="Employee login QR"
+                    aria-label={`Employee login QR for ${member.name || member.staffId}`}
+                    className="text-cyan-400 hover:text-cyan-300 transition"
+                  >
+                    <QrCode size={19} />
                   </button>
 
                   {/* Edit */}

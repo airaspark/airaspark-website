@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef, type FormEvent, type ClipboardEvent, type KeyboardEvent } from "react";
 import { getMultiFactorResolver, TotpMultiFactorGenerator, type MultiFactorError, type MultiFactorResolver } from "firebase/auth";
 import { auth as firebaseAuth } from "@/firebase";
-import { signOut as firebaseSignOut } from "firebase/auth";
 import { recoverySignIn } from "@/services/employeeLogin.service";
 import { upsertUserFromAuth } from "@/services/user.service";
 import { Link, useNavigate, useLocation } from "react-router-dom";
@@ -18,10 +17,12 @@ import {
   signInWithGoogle,
   signInWithEmail,
   signInWithPortalId,
+  signOut as portalSignOut,
 } from "@/services/auth.service";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/useToast";
 import { ROLE_DASHBOARD_PATHS } from "@/utils/constants";
+import { emptyTotpDigits, enterTotpDigit, isFirebaseTotpChallenge, pasteTotpCode, totpBackspaceFocus } from "@/utils/totpCode";
 import LoadingScreen from "@/components/ui/LoadingScreen";
 
 type LoginTab = "email" | "login" | "authenticator" | "qr" | "recovery";
@@ -46,7 +47,7 @@ export default function Login() {
   const [mfaResolver, setMfaResolver] = useState<MultiFactorResolver | null>(null);
   const [mfaCode, setMfaCode] = useState("");
   const [mfaMessage, setMfaMessage] = useState("");
-  const [mfaDigits, setMfaDigits] = useState(["", "", "", "", "", ""]);
+  const [mfaDigits, setMfaDigits] = useState(emptyTotpDigits);
   const mfaInputRefs = useRef<Array<HTMLInputElement | null>>([]);
   const [touchDevice] = useState(() => typeof window !== "undefined" && window.matchMedia("(max-width: 640px)").matches);
 
@@ -70,6 +71,10 @@ export default function Login() {
     }
   }, [user, initialized, loading, from, navigate]);
 
+  useEffect(() => {
+    if (mfaResolver) mfaInputRefs.current[0]?.focus();
+  }, [mfaResolver]);
+
   if (!initialized || loading) {
     return <LoadingScreen message="Loading portal..." />;
   }
@@ -87,10 +92,10 @@ export default function Login() {
   }
 
   function beginTotpChallenge(error: unknown): boolean {
-    if (!error || typeof error !== "object" || !("code" in error) || error.code !== "auth/multi-factor-auth-required") return false;
+    if (!isFirebaseTotpChallenge(error)) return false;
     setMfaMessage("");
     setMfaCode("");
-    setMfaDigits(["", "", "", "", "", ""]);
+    setMfaDigits(emptyTotpDigits());
     setMfaResolver(getMultiFactorResolver(firebaseAuth, error as MultiFactorError));
     return true;
   }
@@ -110,8 +115,8 @@ export default function Login() {
       redirectAfterLogin(profile.role);
     } catch (error) {
       const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
-      setMfaMessage(code.includes("expired") ? "That authenticator code has expired. Enter the current six-digit code and try again." : code.includes("invalid-verification-code") || code.includes("invalid-argument") ? "That authenticator code is invalid. Check the current six-digit code and try again." : error instanceof Error ? error.message : "The authenticator code was not accepted.");
-      setMfaDigits(["", "", "", "", "", ""]); setMfaCode(""); mfaInputRefs.current[0]?.focus();
+      setMfaMessage(code.includes("expired") ? "That authenticator code has expired. Enter the current six-digit code and try again." : code.includes("invalid-verification-code") || code.includes("invalid-argument") ? "That authenticator code is invalid or expired. Check the current six-digit code and try again." : error instanceof Error ? error.message : "The authenticator code was not accepted.");
+      setMfaDigits(emptyTotpDigits()); setMfaCode(""); mfaInputRefs.current[0]?.focus();
     }
     finally { setSubmitting(false); }
   }
@@ -141,7 +146,7 @@ export default function Login() {
     try {
       const profile = await signInWithEmail(email, password, rememberMe);
       if (tab === "authenticator") {
-        await firebaseSignOut(firebaseAuth);
+        await portalSignOut();
         toast.error("Authenticator MFA is not enrolled for this account.");
         return;
       }
@@ -210,19 +215,19 @@ export default function Login() {
     >
       <div className="mb-6">
         <h2 className="text-2xl font-display font-bold text-[var(--portal-text)]">
-          {mfaResolver ? "Verify your sign-in" : "Sign In"}
+          {mfaResolver ? "Verify your sign-in" : tab === "authenticator" ? "First verify your identity" : "Sign In"}
         </h2>
         <p className="text-sm text-[var(--portal-muted)] mt-1">
-          {mfaResolver ? "Enter the current six-digit code from your authenticator." : "Access your AiraSpark portal account"}
+          {mfaResolver ? "Enter the current six-digit code from your authenticator." : tab === "authenticator" ? "Use your email and password as the first step. The six-digit authenticator challenge appears after Firebase verifies them." : "Access your AiraSpark portal account"}
         </p>
       </div>
 
-      {touchDevice && !mfaResolver && <button type="button" onClick={() => navigate("/employee/scan-login")} className="mb-5 w-full rounded-xl bg-[var(--portal-accent)] px-4 py-3 font-semibold text-white">Scan Employee ID</button>}
+      {touchDevice && !mfaResolver && <button type="button" onClick={() => navigate("/employee/scan-login")} className="mb-5 w-full rounded-xl bg-[var(--portal-accent)] px-4 py-3 font-semibold text-white">Scan Employee Login QR</button>}
 
       {mfaResolver && <form onSubmit={handleTotpChallenge} className="space-y-5 rounded-xl border border-[var(--portal-border)] p-4 sm:p-6">
         <div><h3 className="text-lg font-semibold text-[var(--portal-text)]">AiraSpark Authenticator</h3><p className="mt-1 text-sm text-[var(--portal-muted)]">Enter your six-digit verification code.</p></div>
-        <div className="flex justify-center gap-2 sm:gap-3" onPaste={(event: ClipboardEvent<HTMLDivElement>) => { const digits=event.clipboardData.getData("text").replace(/\D/g,"").slice(0,6).split(""); if(digits.length){event.preventDefault();const next=Array.from({length:6},(_,i)=>digits[i]||"");setMfaDigits(next);setMfaCode(next.join(""));mfaInputRefs.current[Math.min(digits.length,5)]?.focus();} }}>
-          {mfaDigits.map((digit,index)=><input key={index} ref={node=>{mfaInputRefs.current[index]=node;}} aria-label={`Verification digit ${index+1}`} value={digit} onChange={event=>{const value=event.target.value.replace(/\D/g,"").slice(-1);const next=[...mfaDigits];next[index]=value;setMfaDigits(next);setMfaCode(next.join(""));if(value&&index<5)mfaInputRefs.current[index+1]?.focus();}} onKeyDown={(event:KeyboardEvent<HTMLInputElement>)=>{if(event.key==="Backspace"&&!mfaDigits[index]&&index>0)mfaInputRefs.current[index-1]?.focus();}} inputMode="numeric" autoComplete={index===0?"one-time-code":"off"} pattern="[0-9]?" maxLength={1} required className="h-12 w-10 rounded-lg border border-[var(--portal-border)] bg-[var(--portal-card)] text-center font-mono text-xl text-[var(--portal-text)] outline-none focus:border-[var(--portal-accent)] sm:h-14 sm:w-12"/>)}
+        <div className="flex justify-center gap-2 sm:gap-3" onPaste={(event:ClipboardEvent<HTMLDivElement>)=>{const next=pasteTotpCode(event.clipboardData.getData("text"));if(next){event.preventDefault();setMfaDigits(next);setMfaCode(next.join(""));mfaInputRefs.current[Math.min(next.filter(Boolean).length,5)]?.focus();}}}>
+          {mfaDigits.map((digit,index)=><input key={index} ref={node=>{mfaInputRefs.current[index]=node;}} aria-label={`Verification digit ${index+1}`} value={digit} onChange={event=>{const result=enterTotpDigit(mfaDigits,index,event.target.value);setMfaDigits(result.digits);setMfaCode(result.digits.join(""));mfaInputRefs.current[result.focusIndex]?.focus();}} onKeyDown={(event:KeyboardEvent<HTMLInputElement>)=>{if(event.key==="Backspace"){const target=totpBackspaceFocus(mfaDigits,index);if(target!==index)mfaInputRefs.current[target]?.focus();}}} inputMode="numeric" autoComplete={index===0?"one-time-code":"off"} pattern="[0-9]?" maxLength={1} required className="h-12 w-10 rounded-lg border border-[var(--portal-border)] bg-[var(--portal-card)] text-center font-mono text-xl text-[var(--portal-text)] outline-none focus:border-[var(--portal-accent)] sm:h-14 sm:w-12"/>)}
         </div>
         {mfaMessage && <p role="alert" className="text-sm text-red-300">{mfaMessage}</p>}
         <button disabled={submitting || mfaCode.length !== 6} className="portal-btn-primary w-full">{submitting ? "Verifying…" : "Verify"}<ArrowRight className="h-4 w-4"/></button>
@@ -256,7 +261,7 @@ export default function Login() {
         </button>
         <button className={tabClass("login")} onClick={() => setTab("login")}><UserCircle className="w-3.5 h-3.5 inline mr-1" />Login ID</button>
         <button className={tabClass("authenticator")} onClick={() => setTab("authenticator")}>Authenticator Code</button>
-        <button className={tabClass("qr")} onClick={() => navigate("/employee/scan-login")}>Scan Employee ID</button>
+        <button className={tabClass("qr")} onClick={() => navigate("/employee/scan-login")}>Scan Employee Login QR</button>
       </div>
 
       <label className="flex items-center gap-2 mb-4 cursor-pointer">
