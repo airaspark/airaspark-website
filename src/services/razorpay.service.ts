@@ -37,7 +37,7 @@ export async function openRazorpayCheckout(order: RazorpayOrder, customer: { nam
     if (!window.Razorpay) return reject(new Error("Razorpay Checkout is unavailable."));
     const checkout = new window.Razorpay({
       key: order.key, amount: order.amount, currency: order.currency, order_id: order.orderId,
-      name: "AiraSpark", description: "Project installment payment",
+      name: "AiraSpark™", description: "Project installment payment",
       prefill: { name: customer.name, email: customer.email, contact: customer.phone },
       handler: (response: RazorpayCheckoutResponse) => resolve(response),
       modal: { ondismiss: () => reject(new Error("Payment cancelled.")) },

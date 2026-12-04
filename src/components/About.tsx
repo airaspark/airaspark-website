@@ -12,19 +12,19 @@ export default function About() {
       title: 'Our Genesis & Journey',
       subtitle: 'Where curiosity meets deep engineering.',
       icon: <Sparkles className="w-6 h-6 text-[#4C8DFF]" />,
-      body: 'AiraSpark Technologies was forged by a collective of elite developers, architects, and product strategists who realized that standard corporate solutions were failing to adapt to the warp-speed progress of modern AI and decentralized edge computing. Deeply rooted in an aesthetic of absolute functional precision, we design frameworks that don’t only handle today’s workloads, but dynamically anticipate tomorrow’s scaling vectors. We treat software not simply as a codebase, but as custom infrastructure built to withstand evolution.',
+      body: 'AiraSpark Technologies™ was forged by a collective of elite developers, architects, and product strategists who realized that standard corporate solutions were failing to adapt to the warp-speed progress of modern AI and decentralized edge computing. Deeply rooted in an aesthetic of absolute functional precision, we design frameworks that don’t only handle today’s workloads, but dynamically anticipate tomorrow’s scaling vectors. We treat software not simply as a codebase, but as custom infrastructure built to withstand evolution.',
     },
     vision: {
       title: 'The Blueprint of Tomorrow',
       subtitle: 'Mapping out a resilient digital universe.',
       icon: <Compass className="w-6 h-6 text-[#4C8DFF]" />,
-      body: 'We envision a fully integrated world where corporate workflows are autonomously orchestrated by intelligent agentic meshes, edge machines communicate in secure, zero-latency feedback loops, and data pipelines automatically self-heal and hyper-scale. AiraSpark is paving the foundation for client organizations to integrate artificial intelligence, cloud-native meshes, and smart internet of things (IoT) devices in absolute harmony, removing human friction points and elevating collective capabilities.',
+      body: 'We envision a fully integrated world where corporate workflows are autonomously orchestrated by intelligent agentic meshes, edge machines communicate in secure, zero-latency feedback loops, and data pipelines automatically self-heal and hyper-scale. AiraSpark™ is paving the foundation for client organizations to integrate artificial intelligence, cloud-native meshes, and smart internet of things (IoT) devices in absolute harmony, removing human friction points and elevating collective capabilities.',
     },
     mission: {
       title: 'Our Absolute Directive',
       subtitle: 'To empower organizations around the globe to scale.',
       icon: <Target className="w-6 h-6 text-[#4C8DFF]" />,
-      body: 'Our daily mission is simple but uncompromising: AiraSpark Technologies develops innovative software, artificial intelligence, IoT, cloud, and digital solutions that help businesses transform and grow. We take products from scratch by moving through discovery, architecture, prototyping, validation, iteration, and release, so ideas become reliable systems that can ship, scale, and evolve in the real world. We dedicate our engineering horsepower to transforming the world’s most intricate computational problems into streamlined, robust, high-performance engines, ensuring our clients achieve long-term technological preeminence.',
+      body: 'Our daily mission is simple but uncompromising: AiraSpark Technologies™ develops innovative software, artificial intelligence, IoT, cloud, and digital solutions that help businesses transform and grow. We take products from scratch by moving through discovery, architecture, prototyping, validation, iteration, and release, so ideas become reliable systems that can ship, scale, and evolve in the real world. We dedicate our engineering horsepower to transforming the world’s most intricate computational problems into streamlined, robust, high-performance engines, ensuring our clients achieve long-term technological preeminence.',
     },
   };
 
@@ -48,7 +48,7 @@ export default function About() {
             {/* Top Tagline */}
             <div className="flex items-center gap-2 mb-4">
               <span className="w-8 h-px bg-[#4C8DFF]" />
-              <p className="text-xs font-mono uppercase tracking-widest text-[#4C8DFF] font-bold">Behind AiraSpark</p>
+              <p className="text-xs font-mono uppercase tracking-widest text-[#4C8DFF] font-bold">Behind AiraSpark™</p>
             </div>
 
             {/* Main Headline */}

@@ -70,7 +70,7 @@ export default function ThankYou() {
               </span>
 
               <span className="text-[#4C8DFF]">
-                AiraSpark Technologies
+                AiraSpark Technologies™
               </span>
             </div>
 

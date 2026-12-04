@@ -79,7 +79,7 @@ export default function LinkCustomerAccount() {
         <strong className="text-[var(--portal-text)]">
           {user.email ?? user.phone ?? "your account"}
         </strong>
-        . Enter the Portal ID and password provided by AiraSpark to complete
+        . Enter the Portal ID and password provided by AiraSpark™ to complete
         portal access.
       </p>
 

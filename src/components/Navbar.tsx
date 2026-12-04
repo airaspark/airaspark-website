@@ -142,12 +142,12 @@ export default function Navbar() {
           >
             <img
               src={logo}
-              alt="AiraSpark Logo"
+              alt="AiraSpark™ logo"
               className="w-9 h-9 sm:w-10 sm:h-10 object-contain shrink-0"
             />
             <div className="flex flex-col items-start min-w-0">
               <span className="text-white font-display font-bold uppercase tracking-wide text-lg sm:text-xl leading-none group-hover:text-[#4C8DFF] transition-colors duration-300">
-                AIRASPARK
+                AIRASPARK™
               </span>
               <span className="text-[8px] sm:text-[9px] uppercase tracking-[0.25em] text-[#AAB7C4] font-mono">
                 INDUSTRIES

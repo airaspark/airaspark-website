@@ -14,7 +14,7 @@ const invoice = {
   },
 
   project: {
-    name: "AiraSpark Website",
+    name: "AiraSpark™ Website",
     projectId: "PRJ-001",
     service: "Web Development",
   },

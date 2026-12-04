@@ -77,10 +77,10 @@ export default function PortalLayout({
       >
         <div className="p-5 border-b border-[var(--portal-border)]">
           <Link to="/" className="flex items-center gap-3">
-            <img src={logo} alt="AiraSpark" className="w-9 h-9" />
+            <img src={logo} alt="AiraSpark™" className="w-9 h-9" />
             <div>
               <p className="font-display font-bold text-[var(--portal-text)] text-sm">
-                AIRASPARK
+                AIRASPARK™
               </p>
               <p className="text-[10px] uppercase tracking-widest text-[var(--portal-muted)]">
                 {roleLabel} Portal

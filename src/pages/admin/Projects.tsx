@@ -2,14 +2,18 @@ import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   getProjects,
+  getProjectsVisibleToCurrentUser,
   getProjectsByCustomer,
   deleteProject,
 } from "@/services/project.service";
 import type { Project } from "@/types";
 import ProjectCard from "@/components/admin/project/ProjectCard";
 import AddProjectModal from "@/components/admin/project/AddProjectModal";
+import { useAuth } from "@/hooks/useAuth";
 
 export default function Projects() {
+  const { user } = useAuth();
+  const canManageProjects = user?.role === "admin";
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
   const [showAddModal, setShowAddModal] = useState(false);
@@ -22,7 +26,7 @@ export default function Projects() {
 
       const data = customerId
         ? await getProjectsByCustomer(customerId)
-        : await getProjects();
+        : canManageProjects ? await getProjects() : await getProjectsVisibleToCurrentUser();
 
       setProjects(data);
     } catch (error) {
@@ -34,9 +38,10 @@ export default function Projects() {
 
   useEffect(() => {
     loadProjects();
-  }, []);
+  }, [customerId, canManageProjects]);
 
   async function handleDelete(id: string) {
+    if (!canManageProjects) return;
     const confirmDelete = window.confirm(
       "Are you sure you want to delete this project?"
     );
@@ -65,17 +70,17 @@ export default function Projects() {
           </h1>
 
           <p className="text-gray-400">
-            Manage all customer projects
+            {canManageProjects ? "Manage all customer projects" : "Projects assigned to your account"}
           </p>
 
         </div>
 
-        <button
+        {canManageProjects && <button
           onClick={() => setShowAddModal(true)}
           className="rounded-xl bg-blue-600 px-6 py-3 font-semibold text-white transition hover:bg-blue-700"
         >
           + New Project
-        </button>
+        </button>}
 
       </div>
 
@@ -108,7 +113,8 @@ export default function Projects() {
             <ProjectCard
               key={project.id}
               project={project}
-              onDelete={handleDelete}
+              onDelete={canManageProjects ? handleDelete : undefined}
+              detailsPath={canManageProjects ? "/admin/projects" : `/${user?.role || "staff"}/projects`}
             />
 
           ))}
@@ -117,11 +123,11 @@ export default function Projects() {
 
       )}
 
-      <AddProjectModal
+      {canManageProjects && <AddProjectModal
         open={showAddModal}
         onClose={() => setShowAddModal(false)}
         onCreated={loadProjects}
-      />
+      />}
 
     </div>
   );

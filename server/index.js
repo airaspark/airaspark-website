@@ -1,6 +1,6 @@
+import "dotenv/config";
 import express from "express";
 import cors from "cors";
-import dotenv from "dotenv";
 
 import { encrypt, decrypt } from "./encryption.js";
 import { auth, firestore } from "./firebaseAdmin.js";
@@ -20,9 +20,10 @@ import employeeLoginRoutes from "./api/employeeLogin.js";
 import roleDashboardRoutes from "./api/roleDashboard.js";
 import employeeModuleRoutes from "./api/employeeModules.js";
 
-dotenv.config();
-
 const app = express();
+
+// Vercel's API proxy is the single trusted hop; local/direct deployments use the socket IP by default.
+if (process.env.VERCEL === "1") app.set("trust proxy", 1);
 
 app.use(cors());
 app.use(express.json());
@@ -38,7 +39,7 @@ const mockDatabase = {};
 app.get("/api/health", (req, res) => {
   res.json({
     status: "ok",
-    message: "AiraSpark Server Running",
+    message: "AiraSpark™ Server Running",
   });
 });
 

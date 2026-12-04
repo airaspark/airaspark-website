@@ -509,7 +509,7 @@ console.log("ALL RECEIPTS:", receipts);
                     </p>
 
                     <p className="text-sm text-gray-300">
-                      This payment has been verified successfully by AiraSpark.
+                      This payment has been verified successfully by AiraSpark™.
                     </p>
 
                   </div>

@@ -2,7 +2,7 @@ import express from "express";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { auth, firestore } from "../firebaseAdmin.js";
 import { getAppCheck } from "firebase-admin/app-check";
-import { Timestamp } from "firebase-admin/firestore";
+import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { isActiveCardRecord, isActiveStaffRecord, isUnexpiredEmployeeLoginCredential, isValidCardReference, isValidEmployeeLoginCredential } from "../utils/aeisSecurity.js";
 import { resolvePrincipal } from "../utils/authorization.js";
 import { validateStaffInput } from "../../shared/staffValidation.js";
@@ -128,7 +128,7 @@ async function authorizeEmployeeManager(req, res, next) {
 
 function requireAdminQr(req, res, next) {
   if (req.employeeManager?.admin) return next();
-  return res.status(403).json({ success: false, message: "Only Admin can manage employee login QR credentials." });
+  return res.status(403).json({ success: false, message: "Only Admin can manage Login QR credentials." });
 }
 
 async function syncEmployeeAccountAccess(uid, active) {
@@ -201,10 +201,10 @@ router.post("/scan/login", async (req, res) => {
   try {
     if (!await validateAppCheck(req, res)) return;
     if (!await allowCredentialAttempt(req, "", 30) || !await allowCredentialAttempt(req, hash) || !await allowCredentialAttempt(req, hash, 10, true)) return res.status(429).json({ success: false, message: "Too many QR login attempts. Wait fifteen minutes and try again." });
-    if (hash === "invalid") return res.status(401).json({ success: false, message: "This employee login QR is invalid or revoked." });
+    if (hash === "invalid") return res.status(401).json({ success: false, message: "This Login QR is invalid or revoked." });
     const matches = await firestore.collection("employeeLoginCredentials").where("tokenHash", "==", hash).limit(1).get();
     const credentialDoc = matches.docs[0];
-    if (!credentialDoc) return res.status(401).json({ success: false, message: "This employee login QR is invalid or revoked." });
+    if (!credentialDoc) return res.status(401).json({ success: false, message: "This Login QR is invalid or revoked." });
     const credentialRecord = credentialDoc.data();
     const isStaffCredential = credentialRecord.accountType === "staff";
     const targetRef = isStaffCredential
@@ -212,7 +212,7 @@ router.post("/scan/login", async (req, res) => {
       : firestore.collection("employees").doc(String(credentialRecord.employeeId));
     const employeeSnapshot = await targetRef.get();
     const employee = employeeSnapshot.data();
-    if (!employeeSnapshot.exists || !isUnexpiredEmployeeLoginCredential(credentialRecord) || (isStaffCredential ? !isActiveStaffRecord(employee) : employee.status !== "active")) return res.status(401).json({ success: false, message: "This employee login QR is expired, revoked, or inactive." });
+    if (!employeeSnapshot.exists || !isUnexpiredEmployeeLoginCredential(credentialRecord) || (isStaffCredential ? !isActiveStaffRecord(employee) : employee.status !== "active")) return res.status(401).json({ success: false, message: "This Login QR is expired, revoked, or inactive." });
 
     let account;
     if (employee.firebaseUid) account = await auth.getUser(employee.firebaseUid);
@@ -220,8 +220,8 @@ router.post("/scan/login", async (req, res) => {
       const officialEmail = String(isStaffCredential ? employee.email || "" : employee.officialEmail || "").trim();
       if (officialEmail) {
         try { account = await auth.getUserByEmail(officialEmail); }
-        catch (error) { if (error.code !== "auth/user-not-found") throw error; account = await auth.createUser({ email: officialEmail, displayName: employee.fullName || employee.referenceName || employee.name || "AiraSpark Staff", emailVerified: true, disabled: false }); }
-      } else account = await auth.createUser({ displayName: employee.referenceName || employee.name || employee.staffId || "AiraSpark Staff", disabled: false });
+        catch (error) { if (error.code !== "auth/user-not-found") throw error; account = await auth.createUser({ email: officialEmail, displayName: employee.fullName || employee.referenceName || employee.name || "AiraSpark™ Staff", emailVerified: true, disabled: false }); }
+      } else account = await auth.createUser({ displayName: employee.referenceName || employee.name || employee.staffId || "AiraSpark™ Staff", disabled: false });
       const linkedCollection = isStaffCredential ? "staff" : "employees";
       const linked = await firestore.collection(linkedCollection).where("firebaseUid", "==", account.uid).limit(1).get();
       if (!linked.empty && linked.docs[0].id !== employeeSnapshot.id) return res.status(409).json({ success: false, message: "This account is linked to a different employee profile." });
@@ -240,7 +240,7 @@ router.post("/scan/login", async (req, res) => {
       const currentCredential = await transaction.get(credentialDoc.ref);
       const currentEmployee = await transaction.get(targetRef);
       const activeNow = isStaffCredential ? isActiveStaffRecord(currentEmployee.data()) : currentEmployee.data()?.status === "active";
-      if (!currentCredential.exists || currentCredential.data().tokenHash !== hash || !isUnexpiredEmployeeLoginCredential(currentCredential.data()) || !currentEmployee.exists || !activeNow || currentEmployee.data().firebaseUid !== account.uid) throw new Error("This employee login QR was revoked or expired. Scan the current QR again.");
+      if (!currentCredential.exists || currentCredential.data().tokenHash !== hash || !isUnexpiredEmployeeLoginCredential(currentCredential.data()) || !currentEmployee.exists || !activeNow || currentEmployee.data().firebaseUid !== account.uid) throw new Error("This Login QR was revoked or expired. Scan the current QR again.");
       const staffId = isStaffCredential ? employee.staffId : null;
       transaction.create(sessionRef, { sessionId, uid: account.uid, employeeId: businessEmployeeId, staffId, role, deviceLabel: "Employee QR login", userAgent: String(req.get("user-agent") || "Unknown browser").slice(0, 300), createdAt: now, lastSeenAt: now, status: "active", source: "employee_login_qr" });
       transaction.create(loginLogRef, { employeeId: businessEmployeeId, staffId, uid: account.uid, action: isStaffCredential ? "staff_qr_login" : "employee_qr_login", sessionId, credentialVersion: Number(credentialRecord.version || 1), userAgent: String(req.get("user-agent") || "Unknown browser").slice(0, 300), createdAt: now });
@@ -327,6 +327,7 @@ router.get("/staff", async (req, res) => {
 router.post("/staff", async (req, res) => {
   let newAuthUid = null;
   let createdStaffRef = null;
+  let createdUserProfileRef = null;
   try {
     const { errors, values } = validateStaffInput(req.body);
     if (Object.keys(errors).length) return res.status(400).json({ success: false, message: Object.values(errors)[0], fieldErrors: errors });
@@ -372,7 +373,11 @@ router.post("/staff", async (req, res) => {
     });
     const accessRole = String(created.role || "STAFF").toLowerCase();
     await auth.setCustomUserClaims(authUser.uid, { ...(authUser.customClaims || {}), role: accessRole, aeisRole: accessRole, aeisEntityId: created.employeeId, aeisLinked: true, employeeLogin: true });
-    await firestore.collection("users").doc(authUser.uid).set({ uid: authUser.uid, email: normalizedEmail, phone: phone || null, displayName: name, photoURL: null, role: accessRole, entityId: created.employeeId, isLinked: true, accountActive: active, mustChangePassword: true, credentialStatus: "temporary", createdAt: now, updatedAt: now, lastLoginAt: null }, { merge: true });
+    // Keep the Auth account, canonical Staff record, and client-facing profile
+    // consistent. This UID is newly created above, so deleting this profile is
+    // a safe compensation if a later provisioning step fails.
+    createdUserProfileRef = firestore.collection("users").doc(authUser.uid);
+    await createdUserProfileRef.set({ uid: authUser.uid, email: normalizedEmail, phone: phone || null, displayName: name, photoURL: null, role: accessRole, entityId: created.employeeId, isLinked: true, accountActive: active, mustChangePassword: true, credentialStatus: "temporary", createdAt: now, updatedAt: now, lastLoginAt: null }, { merge: true });
     try {
       await firestore.collection("activityLogs").add({ actorUid: req.firebaseUser.uid, actorRole: req.principal.role.toLowerCase(), action: "employee_created", targetId: created.staffId, targetCollection: "staff", metadata: { role: created.role }, createdAt: now });
     } catch (error) {
@@ -383,6 +388,9 @@ router.post("/staff", async (req, res) => {
   } catch (error) {
     if (createdStaffRef) {
       try { await createdStaffRef.delete(); } catch (rollbackError) { console.error("Staff profile rollback failed:", rollbackError); }
+    }
+    if (createdUserProfileRef) {
+      try { await createdUserProfileRef.delete(); } catch (rollbackError) { console.error("New user profile rollback failed:", rollbackError); }
     }
     if (newAuthUid) {
       try { await auth.deleteUser(newAuthUid); } catch (rollbackError) { console.error("Temporary Auth account rollback failed:", rollbackError); }
@@ -556,12 +564,18 @@ router.post("/:employeeId/login-credential/revoke", requireAdminQr, async (req, 
 });
 
 router.post("/staff/:staffDocId/temporary-password", requireAdminQr, async (req, res) => {
+  let newlyCreatedAuthUid = null;
+  let resetProfileRef = null;
+  let originalProfile = null;
+  let resetMetadataStarted = false;
   try {
     const sourceType = req.body?.sourceType === "employees" ? "employees" : "staff";
     const profileRef = firestore.collection(sourceType).doc(req.params.staffDocId);
+    resetProfileRef = profileRef;
     const snapshot = await profileRef.get();
     if (!snapshot.exists) return res.status(404).json({ success: false, message: "Staff record not found." });
     const staff = snapshot.data();
+    originalProfile = staff;
     const email = String(staff.email || staff.authEmail || staff.officialEmail || "").trim().toLowerCase();
     if (!email) return res.status(409).json({ success: false, message: "Add an official email before resetting this employee's password." });
     const temporaryPassword = `${randomBytes(24).toString("base64url")}aA1!`;
@@ -569,7 +583,6 @@ router.post("/staff/:staffDocId/temporary-password", requireAdminQr, async (req,
     if (staff.firebaseUid) {
       account = await auth.getUser(staff.firebaseUid);
       if ((account.email || "").trim().toLowerCase() !== email) return res.status(409).json({ success: false, message: "The linked Auth account does not match this employee's official email." });
-      await auth.updateUser(account.uid, { password: temporaryPassword, displayName: staff.name || staff.fullName || account.displayName, disabled: staff.active === false || staff.isActive === false || String(staff.status || "active").toLowerCase() !== "active" });
     } else {
       let existingAccount = null;
       try {
@@ -580,17 +593,25 @@ router.post("/staff/:staffDocId/temporary-password", requireAdminQr, async (req,
       if (existingAccount) {
         const linkedPrincipal = await resolvePrincipal(existingAccount.uid);
         if (linkedPrincipal.role !== "PENDING") return res.status(409).json({ success: false, message: "This email is already linked to another portal account." });
-        account = await auth.updateUser(existingAccount.uid, { password: temporaryPassword, displayName: staff.name || staff.fullName || existingAccount.displayName, disabled: staff.active === false || staff.isActive === false || String(staff.status || "active").toLowerCase() !== "active" });
-      } else account = await auth.createUser({ email, password: temporaryPassword, displayName: staff.name || staff.fullName || undefined, disabled: staff.active === false || staff.isActive === false || String(staff.status || "active").toLowerCase() !== "active" });
+        account = existingAccount;
+      } else {
+        account = await auth.createUser({ email, password: temporaryPassword, displayName: staff.name || staff.fullName || undefined, disabled: staff.active === false || staff.isActive === false || String(staff.status || "active").toLowerCase() !== "active" });
+        newlyCreatedAuthUid = account.uid;
+      }
     }
     const role = String(staff.role || "STAFF").toLowerCase();
     const employeeActive = staff.active !== false && staff.isActive !== false && String(staff.status || "active").toLowerCase() === "active";
     const employeeId = String(staff.employeeId || staff.staffId || req.params.staffDocId);
+    // Install the server-controlled first-login gate before changing an
+    // existing account's password. This makes a partial reset fail closed in
+    // Firestore and in employee APIs if a later Auth operation fails.
+    resetMetadataStarted = true;
     await profileRef.update({ firebaseUid: account.uid, ...(sourceType === "staff" ? { profileCompleted: true } : {}), mustChangePassword: true, credentialStatus: "temporary", updatedAt: new Date() });
-    const currentAccount = await auth.getUser(account.uid);
-    await auth.setCustomUserClaims(account.uid, { ...(currentAccount.customClaims || {}), role, aeisRole: role, aeisEntityId: employeeId, aeisLinked: true, employeeLogin: true });
     await firestore.collection("users").doc(account.uid).set({ uid: account.uid, email, phone: staff.phone || null, displayName: staff.name || staff.fullName || staff.referenceName || null, photoURL: staff.photo || staff.photoUrl || null, role, entityId: employeeId, isLinked: true, accountActive: employeeActive, mustChangePassword: true, credentialStatus: "temporary", updatedAt: new Date().toISOString() }, { merge: true });
     await auth.revokeRefreshTokens(account.uid);
+    if (!newlyCreatedAuthUid) await auth.updateUser(account.uid, { password: temporaryPassword, displayName: staff.name || staff.fullName || account.displayName, disabled: !employeeActive });
+    const currentAccount = await auth.getUser(account.uid);
+    await auth.setCustomUserClaims(account.uid, { ...(currentAccount.customClaims || {}), role, aeisRole: role, aeisEntityId: employeeId, aeisLinked: true, employeeLogin: true });
     const sessions = await firestore.collection("employeeSessions").where("uid", "==", account.uid).get();
     for (let offset = 0; offset < sessions.docs.length; offset += 450) {
       const batch = firestore.batch();
@@ -600,6 +621,21 @@ router.post("/staff/:staffDocId/temporary-password", requireAdminQr, async (req,
     await writeAudit(req.firebaseUser.uid, "ADMIN", "employee_temporary_password_reset", employeeId, sourceType, { uid: account.uid });
     return res.json({ success: true, temporaryPassword });
   } catch (error) {
+    if (newlyCreatedAuthUid) {
+      let profileRestored = true;
+      if (resetMetadataStarted && resetProfileRef && originalProfile) {
+        const restoredFields = {};
+        for (const field of ["firebaseUid", "profileCompleted", "mustChangePassword", "credentialStatus", "updatedAt"]) {
+          restoredFields[field] = Object.prototype.hasOwnProperty.call(originalProfile, field) ? originalProfile[field] : FieldValue.delete();
+        }
+        try { await resetProfileRef.update(restoredFields); }
+        catch (rollbackError) { profileRestored = false; console.error("New reset profile rollback failed; keeping Auth account linked for recovery:", rollbackError); }
+      }
+      if (profileRestored) {
+        try { await firestore.collection("users").doc(newlyCreatedAuthUid).delete(); } catch (rollbackError) { console.error("New reset user profile rollback failed:", rollbackError); }
+        try { await auth.deleteUser(newlyCreatedAuthUid); } catch (rollbackError) { console.error("New reset Auth account rollback failed:", rollbackError); }
+      }
+    }
     console.error("Temporary employee password reset failed:", error);
     return res.status(500).json({ success: false, message: "Unable to reset the employee password. Try again or contact support." });
   }

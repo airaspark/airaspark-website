@@ -1,5 +1,6 @@
 import express from "express";
 import { auth, firestore } from "../firebaseAdmin.js";
+import { resolvePrincipal } from "../utils/authorization.js";
 
 const router = express.Router();
 
@@ -22,10 +23,12 @@ async function requireFirebaseUser(req, res, next) {
   }
 
   try {
-    req.firebaseUser = await auth.verifyIdToken(
-      header.slice("Bearer ".length)
-    );
-
+    req.firebaseUser = await auth.verifyIdToken(header.slice("Bearer ".length), true);
+    req.principal = await resolvePrincipal(req.firebaseUser.uid);
+    const roles = new Set(["ADMIN", "HR", "FINANCE", "MARKETING", "TECH", "OPERATIONS", "STAFF"]);
+    if (!roles.has(req.principal.role) || !req.principal.data || req.principal.data.mustChangePassword === true) {
+      return sendError(res, 403, "An active employee account is required.");
+    }
     next();
   } catch (error) {
     console.error(error);
@@ -38,62 +41,15 @@ async function requireFirebaseUser(req, res, next) {
   }
 }
 
-async function getStaffId(uid) {
-  const user = await firestore
-    .collection("users")
-    .doc(uid)
-    .get();
-
-  if (
-    !user.exists ||
-    user.data()?.role !== "staff"
-  ) {
-    return null;
-  }
-
-  return user.data().entityId;
-}
-
 router.get(
   "/customers",
   requireFirebaseUser,
   async (req, res) => {
     try {
-      const staffId = await getStaffId(
-        req.firebaseUser.uid
-      );
-
-      if (!staffId) {
-        return sendError(
-          res,
-          403,
-          "Staff account not found."
-        );
-      }
-
-            const staffSnapshot = await firestore
-        .collection("staff")
-        .where("staffId", "==", staffId)
-        .limit(1)
-        .get();
-
-      if (staffSnapshot.empty) {
-        return sendError(
-          res,
-          404,
-          "Staff profile not found."
-        );
-      }
-
-      const staff = staffSnapshot.docs[0].data();
-
-      // IMPORTANT:
-      // If your Firestore uses "assignedCustomerIds",
-      // replace "assignedCustomers" below with "assignedCustomerIds".
-      const assignedCustomers =
-        Array.isArray(staff.assignedCustomers)
-          ? staff.assignedCustomers
-          : [];
+      const { uid } = req.firebaseUser;
+      const principal = req.principal;
+      const isAdmin = principal.role === "ADMIN";
+      const assignedCustomers = new Set(Array.isArray(principal.data.assignedCustomers) ? principal.data.assignedCustomers.map(String) : []);
 
       const search = String(
         req.query.search ?? ""
@@ -109,12 +65,12 @@ router.get(
         .collection("projects")
         .get();
 
+      const projectCustomerIds = new Set(projectsSnapshot.docs
+        .filter((project) => Array.isArray(project.data().assignedStaffIds) && project.data().assignedStaffIds.includes(uid))
+        .map((project) => String(project.data().customerId || "")));
+
       const customers = customersSnapshot.docs
-        .filter((doc) =>
-          assignedCustomers.includes(
-            doc.data().customerId
-          )
-        )
+        .filter((doc) => isAdmin || assignedCustomers.has(String(doc.data().customerId || "")) || (Array.isArray(doc.data().assignedStaffIds) && doc.data().assignedStaffIds.includes(uid)) || projectCustomerIds.has(String(doc.data().customerId || "")))
         .map((doc) => {
           const data = doc.data();
 
@@ -147,13 +103,13 @@ router.get(
           if (!search) return true;
 
           return (
-            customer.name
+            String(customer.name || "")
               .toLowerCase()
               .includes(search) ||
-            customer.company
+            String(customer.company || "")
               .toLowerCase()
               .includes(search) ||
-            customer.customerId
+            String(customer.customerId || "")
               .toLowerCase()
               .includes(search)
           );

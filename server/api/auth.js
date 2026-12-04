@@ -180,13 +180,13 @@ router.post('/login', async (req, res) => {
     if (collectionName === 'staff') {
       const genericFailure = () => res.status(401).json({ success: false, message: 'Staff ID or password is incorrect.' });
       if (!/^STF-[A-Z0-9-]{1,32}$/.test(loginId) || typeof password !== 'string' || !password) return genericFailure();
-      const [byStaffId, byEmployeeId, byLegacyEmployeeId] = await Promise.all([
+      const [byStaffId, byEmployeeId, byLegacyEmployeeId, byLegacyStaffId] = await Promise.all([
         firestore.collection('staff').where('staffId', '==', loginId).limit(2).get(),
         firestore.collection('staff').where('employeeId', '==', loginId).limit(2).get(),
         firestore.collection('employees').where('employeeId', '==', loginId).limit(2).get(),
         firestore.collection('employees').where('staffId', '==', loginId).limit(2).get(),
       ]);
-      const matches = [...byStaffId.docs, ...byEmployeeId.docs, ...byLegacyEmployeeId.docs];
+      const matches = [...byStaffId.docs, ...byEmployeeId.docs, ...byLegacyEmployeeId.docs, ...byLegacyStaffId.docs];
       const unique = [...new Map(matches.map((item) => [item.ref.path, item])).values()];
       if (unique.length !== 1) return genericFailure();
       const profileDoc = unique[0];

@@ -19,7 +19,7 @@ export default function LoadingScreen({
         <div className="absolute inset-0 bg-[#4C8DFF]/20 blur-2xl rounded-full animate-pulse" />
         <img
           src={logo}
-          alt="AiraSpark"
+          alt="AiraSpark™"
           className="relative w-16 h-16 object-contain animate-pulse"
         />
       </div>

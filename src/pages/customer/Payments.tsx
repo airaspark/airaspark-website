@@ -483,7 +483,7 @@ export default function CustomerPayments() {
           </h3>
 
           <p className="mt-1 text-sm text-amber-200">
-            After your payment is verified, the AiraSpark team will review,
+            After your payment is verified, the AiraSpark™ team will review,
             digitally approve and stamp your official receipt.
             Once approved, it will automatically appear in your
             <strong> Receipts </strong>

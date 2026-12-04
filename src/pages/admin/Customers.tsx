@@ -6,9 +6,12 @@ import {
 } from "@/services/customer.service";
 import type { Customer } from "@/types";
 import { useNavigate } from "react-router-dom";
+import { useAuth } from "@/hooks/useAuth";
 
 
 export default function Customers() {
+  const { user } = useAuth();
+  const canManageCustomers = user?.role === "admin";
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
   const [isEditMode, setIsEditMode] = useState(false);
@@ -35,9 +38,7 @@ useEffect(() => {
   loadCustomers();
 }, []);
 function handleEdit(customer: Customer) {
-  alert("Edit clicked!");
-
-  console.log("Edit clicked:", customer);
+  if (!canManageCustomers) return;
 
   setSelectedCustomer(customer);
   setIsEditMode(true);
@@ -45,6 +46,7 @@ function handleEdit(customer: Customer) {
 }
 async function handleDelete(id: string)
  {
+  if (!canManageCustomers) return;
   const confirmDelete = window.confirm(
     "Are you sure you want to delete this customer?"
   );
@@ -88,7 +90,7 @@ const inactiveCustomers = customers.filter(
     <div>
     <h1 className="text-3xl font-bold mb-6">Customers</h1>
 
-<button
+{canManageCustomers && <button
 
   className="portal-btn-primary mb-4"
 
@@ -98,7 +100,7 @@ const inactiveCustomers = customers.filter(
 
   Add Customer
 
-</button>
+</button>}
 
 {/* Search Box */}
 
@@ -140,7 +142,7 @@ const inactiveCustomers = customers.filter(
   </div>
 </div>
 
-{isAddModalOpen && (
+{isAddModalOpen && canManageCustomers && (
 
   <AddCustomerModal
     onClose={() => {
@@ -169,7 +171,7 @@ const inactiveCustomers = customers.filter(
           <th className="p-3 text-left">Email</th>
           <th className="p-3 text-left">Phone</th>
           <th className="p-3 text-left">Status</th>
-          <th className="p-3 text-left">Actions</th>
+          {canManageCustomers && <th className="p-3 text-left">Actions</th>}
         </tr>
       </thead>
 
@@ -194,7 +196,7 @@ const inactiveCustomers = customers.filter(
             <td className="p-3">
               {customer.isActive ? "🟢 Active" : "🔴 Inactive"}
             </td>
-            <td className="p-3 flex gap-2">
+            {canManageCustomers && <td className="p-3 flex gap-2">
   <button
     onClick={() => handleEdit(customer)}
     className="rounded bg-yellow-500 px-3 py-1 text-white hover:bg-yellow-600"
@@ -208,7 +210,7 @@ const inactiveCustomers = customers.filter(
   >
     Delete
   </button>
-</td>
+            </td>}
           </tr>
         ))}
       </tbody>

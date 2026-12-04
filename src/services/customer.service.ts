@@ -14,7 +14,7 @@ import {
 
 import { getDownloadURL, ref, uploadBytes } from "firebase/storage";
 import bcrypt from "bcryptjs";
-import { db, storage } from "@/firebase";
+import { auth, db, storage } from "@/firebase";
 import { COLLECTIONS } from "@/utils/constants";
 import { timestampToIso } from "@/services/idGenerator.service";
 import type { Customer, DocumentRecord, Review } from "@/types";
@@ -162,6 +162,7 @@ export async function getCustomers(): Promise<Customer[]> {
 }
 
 export async function addCustomer(customer: any) {
+  await requireAdminCustomerMutation();
 
   return await addDoc(
     collection(db, COLLECTIONS.customers),
@@ -176,6 +177,7 @@ export async function updateCustomer(
   id: string,
   customer: Partial<Customer>
 ): Promise<void> {
+  await requireAdminCustomerMutation();
 
   await updateDoc(
     doc(db, COLLECTIONS.customers, id),
@@ -189,10 +191,18 @@ export async function updateCustomer(
 export async function deleteCustomer(
   id: string
 ): Promise<void> {
+  await requireAdminCustomerMutation();
 
   await deleteDoc(
     doc(db, COLLECTIONS.customers, id)
   );
+}
+
+async function requireAdminCustomerMutation(): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || (await user.getIdTokenResult()).claims.aeisRole !== "admin") {
+    throw new Error("Only Admin can manage customer records.");
+  }
 }
 
 export async function getDocumentsByCustomer(

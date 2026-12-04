@@ -154,7 +154,7 @@ export default function Hero() {
 
       {/* Decorative High-Tech Side Indicator Frames */}
       <div className="absolute left-6 top-1/2 -translate-y-1/2 hidden xl:flex flex-col items-center gap-6 z-10 text-[10px] tracking-widest font-mono text-[#A7B0C0]/40 uppercase rotate-180 [writing-mode:vertical-lr]">
-        <span>AIRASPARK TECHNOLOGIES</span>
+        <span>AIRASPARK TECHNOLOGIES™</span>
         <div className="w-px h-16 bg-gradient-to-t from-[#4C8DFF]/40 to-transparent" />
       </div>
       <div className="absolute right-6 top-1/2 -translate-y-1/2 hidden xl:flex flex-col items-center gap-6 z-10 text-[10px] tracking-widest font-mono text-[#A7B0C0]/40 uppercase [writing-mode:vertical-lr]">
@@ -181,7 +181,7 @@ export default function Hero() {
           transition={{ duration: 0.8, delay: 0.2, ease: 'easeOut' }}
           className="text-3xl xs:text-4xl sm:text-6xl md:text-7xl lg:text-8xl font-bold tracking-tighter text-white font-display uppercase leading-none drop-shadow-[0_2px_15px_rgba(0,0,0,0.4)]"
         >
-          AiraSpark<br />
+          AiraSpark™<br />
           <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#4C8DFF] via-[#A7B0C0] to-white relative">
             Technologies
             {/* Visual Underline Pulse */}

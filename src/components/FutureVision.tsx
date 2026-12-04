@@ -16,7 +16,7 @@ export default function FutureVision() {
 
   const visions: ProductVision[] = [
     {
-      title: 'AiraSpark AI Agentic Mesh',
+      title: 'AiraSpark™ AI Agentic Mesh',
       tagline: 'Self-orchestrating task clusters for enterprise optimization.',
       description: 'An advanced agent mesh framework capable of taking arbitrary natural-language enterprise goals, breaking them down into isolated docker tasks, executing them recursively, and updating workflows autonomously.',
       techStack: ['PyTorch', 'Vector Databases', 'gRPC API Modularity', 'Docker Sandbox'],
@@ -34,7 +34,7 @@ export default function FutureVision() {
       icon: 'Map'
     },
     {
-      title: 'AiraSpark IoT & Product Design Command Center',
+      title: 'AiraSpark™ IoT & Product Design Command Center',
       tagline: 'Zero-latency orchestration for hardware meshes and product delivery.',
       description: 'A cloud-native portal permitting real-time over-the-air firmware deployments, product design collaboration, diagnostic stream views, hardware key rotation, prototype reviews, and device lifecycle triggers.',
       techStack: ['Rust Firmware', 'WebAssembly Core', 'Apache Kafka Streams', 'React Dashboard'],
@@ -105,7 +105,7 @@ export default function FutureVision() {
             Future Initiatives
           </h2>
           <p className="mt-4 text-[#AAB7C4] text-sm sm:text-base font-light tracking-wide max-w-xl mx-auto">
-            Review AiraSpark’s research and development roadmap as we materialize innovative solutions on the computational horizon.
+            Review AiraSpark™’s research and development roadmap as we materialize innovative solutions on the computational horizon.
           </p>
         </div>
 

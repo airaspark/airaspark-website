@@ -140,7 +140,7 @@ export default function ReviewForm() {
                 rows={7}
                 value={review}
                 onChange={(e) => setReview(e.target.value)}
-                placeholder="Share your experience with AiraSpark..."
+                placeholder="Share your experience with AiraSpark™..."
                 className="w-full rounded-xl bg-[#1E293B] border border-white/10 px-4 py-4 resize-none outline-none focus:border-[#4C8DFF]"
               />
 
@@ -156,7 +156,7 @@ export default function ReviewForm() {
 
             <p className="text-center text-sm text-gray-500">
               Your review will only appear  after it has been verified
-              and approved by the AiraSpark team.
+              and approved by the AiraSpark™ team.
             </p>
 
           </form>

@@ -83,7 +83,7 @@ export const FONT = {
 ========================================================== */
 
 export const COMPANY = {
-  name: "AiraSpark Industries",
+  name: "AiraSpark Industries™",
 
   tagline:
     "Building Smart Solutions. Powering the Future.",

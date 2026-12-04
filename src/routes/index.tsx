@@ -144,6 +144,8 @@ const hrNav = [
   { label: "Settings", path: "/hr/settings", icon: FileCheck },
   { label: "Authenticator", path: "/hr/authenticator", icon: ShieldCheck },
   { label: "Change Password", path: "/hr/change-password", icon: KeyRound },
+  { label: "Projects", path: "/hr/projects", icon: FolderKanban },
+  { label: "Assigned Customers", path: "/hr/customers", icon: Contact },
 ];
 const financeNav = [
   { label: "Dashboard", path: "/finance/dashboard", icon: LayoutDashboard },
@@ -151,10 +153,14 @@ const financeNav = [
   { label: "Payments", path: "/finance/payments", icon: CreditCard },
   { label: "Invoices", path: "/finance/invoices", icon: FileText },
   { label: "Receipts", path: "/finance/receipts", icon: Receipt },
+  { label: "Projects", path: "/finance/projects", icon: FolderKanban },
+  { label: "Assigned Customers", path: "/finance/customers", icon: Contact },
 ];
 const teamNav = (base: string) => [
   { label: "Dashboard", path: `${base}/dashboard`, icon: LayoutDashboard },
   { label: "My Work", path: `${base}/workspace`, icon: FileText },
+  { label: "Projects", path: `${base}/projects`, icon: FolderKanban },
+  { label: "Assigned Customers", path: `${base}/customers`, icon: Contact },
 ];
 
 export default function AppRoutes() {
@@ -198,6 +204,8 @@ export default function AppRoutes() {
         <Route path="dashboard" element={<RoleDashboard role="hr" />} />
         <Route path="workspace" element={<EmployeeWorkspace />} />
         <Route path="staff" element={<Staff />} />
+        <Route path="projects" element={<Projects />} />
+        <Route path="customers" element={<StaffCustomers />} />
         <Route path="attendance" element={<EmployeeWorkspace section="attendance" />} />
         <Route path="leave" element={<EmployeeWorkspace section="leaveRequests" />} />
         <Route path="documents" element={<EmployeeWorkspace section="employeeDocuments" />} />
@@ -225,6 +233,8 @@ export default function AppRoutes() {
         <Route path="invoices" element={<AdminInvoices />} />
         <Route path="receipts" element={<ReceiptManager role="finance" />} />
         <Route path="payments" element={<FinancePayments />} />
+        <Route path="projects" element={<Projects />} />
+        <Route path="customers" element={<StaffCustomers />} />
       </Route>
 
       {(["marketing", "tech", "operations"] as const).map((role) => (
@@ -232,6 +242,8 @@ export default function AppRoutes() {
           <Route index element={<Navigate to="dashboard" replace />} />
           <Route path="dashboard" element={<RoleDashboard role={role} />} />
           <Route path="workspace" element={<EmployeeWorkspace />} />
+          <Route path="projects" element={<Projects />} />
+          <Route path="customers" element={<StaffCustomers />} />
           <Route path="profile" element={<PortalProfile />} />
           <Route path="settings" element={<PortalSettings />} />
           <Route path="authenticator" element={<Authenticator />} />

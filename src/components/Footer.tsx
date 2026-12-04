@@ -42,7 +42,7 @@ export default function Footer() {
               </div>
               <div className="flex flex-col text-left">
                 <span className="text-white font-bold leading-none text-lg tracking-wider font-display uppercase">
-                  AiraSpark
+                  AiraSpark™
                 </span>
                 <span className="text-[9px] text-[#A7B0C0] tracking-widest font-mono uppercase mt-0.5">
                   Technologies
@@ -61,7 +61,7 @@ export default function Footer() {
                 target="_blank" 
                 rel="noreferrer" 
                 className="w-9 h-9 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-[#A7B0C0] hover:text-[#4C8DFF] hover:border-[#4C8DFF]/50 hover:bg-[#4C8DFF]/10 transition-all cursor-pointer"
-                aria-label="AiraSpark on LinkedIn"
+                aria-label="AiraSpark™ on LinkedIn"
               >
                 <Linkedin className="w-4.5 h-4.5" />
               </a>
@@ -70,7 +70,7 @@ export default function Footer() {
                 target="_blank" 
                 rel="noreferrer" 
                 className="w-9 h-9 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-[#A7B0C0] hover:text-[#4C8DFF] hover:border-[#4C8DFF]/50 hover:bg-[#4C8DFF]/10 transition-all cursor-pointer"
-                aria-label="AiraSpark on Instagram"
+                aria-label="AiraSpark™ on Instagram"
               >
                 <Instagram className="w-4.5 h-4.5" />
               </a>
@@ -79,7 +79,7 @@ export default function Footer() {
   target="_blank"
   rel="noreferrer"
   className="w-9 h-9 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-[#A7B0C0] hover:text-[#4C8DFF] hover:border-[#4C8DFF]/50 hover:bg-[#4C8DFF]/10 transition-all cursor-pointer"
-  aria-label="AiraSpark on X"
+  aria-label="AiraSpark™ on X"
 >
   <FaXTwitter className="w-4 h-4" />
 </a>
@@ -130,7 +130,7 @@ export default function Footer() {
         {/* Dynamic bottom information and top-scroll */}
         <div className="border-t border-white/5 pt-8 flex flex-col sm:flex-row items-center justify-between gap-6">
           <p className="text-xs text-[#A7B0C0]/60 font-mono text-center sm:text-left">
-           {currentYear} AIRASPARK TECHNOLOGIES. ALL RIGHTS RESERVED.
+           {currentYear} AIRASPARK TECHNOLOGIES™. ALL RIGHTS RESERVED.
           </p>
 
           <button

@@ -6,12 +6,11 @@ import {
   writeBatch,
   updateDoc,
   doc,
-  orderBy,
   getDoc,
   serverTimestamp,
 } from "firebase/firestore";
 
-import { db } from "@/firebase";
+import { auth, db } from "@/firebase";
 import { COLLECTIONS } from "@/utils/constants";
 import type { Installment, Project } from "@/types";
 import { timestampToIso } from "@/services/idGenerator.service";
@@ -83,16 +82,25 @@ function mapProjectDoc(
 }
 
 export async function getProjects(): Promise<Project[]> {
+  const snapshot = await getDocs(collection(db, COLLECTIONS.projects));
+  return sortProjects(snapshot.docs.map((docSnap) => mapProjectDoc(docSnap.id, docSnap.data())));
+}
+
+export async function getProjectsVisibleToCurrentUser(): Promise<Project[]> {
+  const user = auth.currentUser;
+  if (!user) throw new Error("Sign in to view projects.");
+  const token = await user.getIdTokenResult();
+  if (token.claims.aeisRole === "admin") return getProjects();
   const q = query(
     collection(db, COLLECTIONS.projects),
-    orderBy("createdAt", "desc")
+    where("assignedStaffIds", "array-contains", user.uid)
   );
-
   const snapshot = await getDocs(q);
+  return sortProjects(snapshot.docs.map((docSnap) => mapProjectDoc(docSnap.id, docSnap.data())));
+}
 
-  return snapshot.docs.map((docSnap) =>
-    mapProjectDoc(docSnap.id, docSnap.data())
-  );
+function sortProjects(projects: Project[]): Project[] {
+  return projects.sort((left, right) => Date.parse(right.createdAt || "") - Date.parse(left.createdAt || ""));
 }
 
 export async function getProjectById(
@@ -112,6 +120,7 @@ export async function getProjectById(
 export async function createProject(
   project: Omit<Project, "id" | "createdAt" | "updatedAt">
 ): Promise<void> {
+  await requireAdminProjectMutation();
   const percentages = project.milestonePercentages;
   if (!percentages.length || percentages.some((value) => !Number.isFinite(value) || value <= 0) ||
       percentages.reduce((total, value) => total + value, 0) !== 100) {
@@ -193,6 +202,7 @@ export async function updateProject(
   id: string,
   data: Partial<Project>
 ): Promise<void> {
+  await requireAdminProjectMutation();
   await updateDoc(
     doc(db, COLLECTIONS.projects, id),
     {
@@ -203,6 +213,7 @@ export async function updateProject(
 }
 
 export async function deleteProject(id: string): Promise<void> {
+  await requireAdminProjectMutation();
   // Get the project first
   const projectRef = doc(db, COLLECTIONS.projects, id);
   const projectSnap = await getDoc(projectRef);
@@ -232,18 +243,22 @@ export async function deleteProject(id: string): Promise<void> {
 
   await batch.commit();
 }
+
+async function requireAdminProjectMutation(): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || (await user.getIdTokenResult()).claims.aeisRole !== "admin") {
+    throw new Error("Only Admin can manage projects.");
+  }
+}
 export async function getProjectsByCustomer(
   customerId: string
 ): Promise<Project[]> {
   const q = query(
     collection(db, COLLECTIONS.projects),
-    where("customerId", "==", customerId),
-    orderBy("createdAt", "desc")
+    where("customerId", "==", customerId)
   );
 
   const snapshot = await getDocs(q);
 
-  return snapshot.docs.map((docSnap) =>
-    mapProjectDoc(docSnap.id, docSnap.data())
-  );
+  return sortProjects(snapshot.docs.map((docSnap) => mapProjectDoc(docSnap.id, docSnap.data())));
 }

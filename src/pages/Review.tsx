@@ -51,7 +51,7 @@ export default function Review() {
           </h2>
 
           <p className="text-gray-400 mt-3 text-base sm:text-lg">
-            See what our customers say about their experience with AiraSpark.
+            See what our customers say about their experience with AiraSpark™.
           </p>
         </div>
 
@@ -68,7 +68,7 @@ export default function Review() {
             </h2>
 
             <p className="text-gray-400 mt-5 text-lg">
-              Be the first to share your experience with AiraSpark.
+              Be the first to share your experience with AiraSpark™.
             </p>
           </div>
         ) : (

@@ -86,7 +86,7 @@ export function drawQRCodeSection(
     .fontSize(FONT.SMALL)
     .fillColor(COLORS.MUTED)
     .text(
-      "Verify the authenticity of this invoice using the official AiraSpark verification portal.",
+      "Verify the authenticity of this invoice using the official AiraSpark™ verification portal.",
       x + 110,
       y + 60,
       {

@@ -1,6 +1,6 @@
-# AiraSpark
+# AiraSpark™
 
-AiraSpark is a Vite + React + TypeScript website for AiraSpark Technologies. It presents the company brand, services, leadership team, technology focus, future vision, and contact flow in a responsive single-page experience.
+AiraSpark™ is a Vite + React + TypeScript website for AiraSpark Technologies™. It presents the company brand, services, leadership team, technology focus, future vision, and contact flow in a responsive single-page experience.
 
 ## Tech Stack
 
@@ -82,4 +82,4 @@ src/
 
 - The React entry point is `src/main.tsx`.
 - The Vite proxy targets the backend port defined in `.env`.
-- The site is configured for AiraSpark branding and content.
+- The site is configured for AiraSpark™ branding and content.

@@ -140,8 +140,8 @@ export default function StaffTable({
 
                   {canManageQr && <button
                     onClick={() => onLoginQr(member)}
-                    title="Employee login QR"
-                    aria-label={`Employee login QR for ${member.name || member.staffId}`}
+                    title="Login QR"
+                    aria-label={`Login QR for ${member.name || member.staffId}`}
                     className="text-cyan-400 hover:text-cyan-300 transition"
                   >
                     <QrCode size={19} />

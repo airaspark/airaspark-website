@@ -28,7 +28,7 @@ export default function Community() {
                Join the Core <span className="text-[#4C8DFF]">Network</span>
              </h2>
              <p className="text-[#AAB7C4] text-base sm:text-lg max-w-2xl font-light tracking-wide mb-10">
-               Connect directly with the AiraSpark engineering team. Discuss agentic architectures, get early access to beta protocols, and collaborate with forward-thinking developers in our exclusive community.
+               Connect directly with the AiraSpark™ engineering team. Discuss agentic architectures, get early access to beta protocols, and collaborate with forward-thinking developers in our exclusive community.
              </p>
 
              {/* Features/Stats */}

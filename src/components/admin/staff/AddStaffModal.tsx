@@ -111,7 +111,7 @@ export default function AddStaffModal({ open, onClose, onCreated, canManageQr = 
               </select>
               {fieldError("department")}
             </label>
-            <label className="block text-sm text-gray-300">Employee Role
+            <label className="block text-sm text-gray-300">Staff Role
               <select required disabled={!canAssignRoles} value={canAssignRoles ? form.employeeRole : "STAFF"} onChange={event => update("employeeRole", event.target.value)} aria-invalid={Boolean(errors.employeeRole)} className={inputClass}>
                 {STAFF_ACCESS_ROLES.filter(employeeRole => canAssignRoles || employeeRole.value === "STAFF").map(employeeRole => <option key={employeeRole.value} value={employeeRole.value}>{employeeRole.label}</option>)}
               </select>

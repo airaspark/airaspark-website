@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, type FormEvent, type ClipboardEvent, type KeyboardEvent } from "react";
 import { getMultiFactorResolver, TotpMultiFactorGenerator, type MultiFactorError, type MultiFactorResolver } from "firebase/auth";
 import { auth as firebaseAuth } from "@/firebase";
-import { recoverySignIn } from "@/services/employeeLogin.service";
+import { loginWithAuthenticatorCode, recoverySignIn } from "@/services/employeeLogin.service";
 import { upsertUserFromAuth } from "@/services/user.service";
 import { Link, useNavigate, useLocation } from "react-router-dom";
 import { motion } from "motion/react";
@@ -17,7 +17,7 @@ import {
   signInWithGoogle,
   signInWithEmail,
   signInWithPortalId,
-  signOut as portalSignOut,
+  setAuthPersistence,
 } from "@/services/auth.service";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/useToast";
@@ -42,6 +42,7 @@ export default function Login() {
   const [loginId, setLoginId] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
   const [recoveryCode, setRecoveryCode] = useState("");
+  const [authenticatorCode, setAuthenticatorCode] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [showLoginPassword, setShowLoginPassword] = useState(false);
   const [mfaResolver, setMfaResolver] = useState<MultiFactorResolver | null>(null);
@@ -145,11 +146,6 @@ export default function Login() {
     setSubmitting(true);
     try {
       const profile = await signInWithEmail(email, password, rememberMe);
-      if (tab === "authenticator") {
-        await portalSignOut();
-        toast.error("Authenticator MFA is not enrolled for this account.");
-        return;
-      }
       await refreshProfile();
       toast.success("Welcome back!");
       if (profile.role === "pending") {
@@ -160,6 +156,26 @@ export default function Login() {
     } catch (err) {
       if (beginTotpChallenge(err)) return;
       toast.error(err instanceof Error ? err.message : "Invalid email or password");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleAuthenticatorCodeLogin(event: FormEvent) {
+    event.preventDefault();
+    if (!/^\d{6}$/.test(authenticatorCode)) {
+      toast.error("Enter the six-digit code shown on your signed-in employee device.");
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await setAuthPersistence(rememberMe);
+      const trustedRole = await loginWithAuthenticatorCode(authenticatorCode);
+      await refreshProfile();
+      toast.success("Welcome back!");
+      redirectAfterLogin(trustedRole);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "The Authenticator Code is invalid or expired.");
     } finally {
       setSubmitting(false);
     }
@@ -216,17 +232,17 @@ export default function Login() {
     >
       <div className="mb-6">
         <h2 className="text-2xl font-display font-bold text-[var(--portal-text)]">
-          {mfaResolver ? "Verify your sign-in" : tab === "authenticator" ? "First verify your identity" : "Sign In"}
+          {mfaResolver ? "Verify your sign-in" : "Sign In"}
         </h2>
         <p className="text-sm text-[var(--portal-muted)] mt-1">
-          {mfaResolver ? "Enter the current six-digit code from your authenticator." : tab === "authenticator" ? "Use your email and password as the first step. The six-digit authenticator challenge appears after Firebase verifies them." : "Access your AiraSpark portal account"}
+          {mfaResolver ? "Enter the current six-digit code from your Firebase authenticator." : tab === "authenticator" ? "Enter the six-digit code from your AiraSpark™ Authenticator." : "Access your AiraSpark™ portal account"}
         </p>
       </div>
 
-      {touchDevice && !mfaResolver && <button type="button" onClick={() => navigate("/employee/scan-login")} className="mb-5 w-full rounded-xl bg-[var(--portal-accent)] px-4 py-3 font-semibold text-white">Scan Employee Login QR</button>}
+      {touchDevice && !mfaResolver && <button type="button" onClick={() => navigate("/employee/scan-login")} className="mb-5 w-full rounded-xl bg-[var(--portal-accent)] px-4 py-3 font-semibold text-white">Login QR</button>}
 
       {mfaResolver && <form onSubmit={handleTotpChallenge} className="space-y-5 rounded-xl border border-[var(--portal-border)] p-4 sm:p-6">
-        <div><h3 className="text-lg font-semibold text-[var(--portal-text)]">AiraSpark Authenticator</h3><p className="mt-1 text-sm text-[var(--portal-muted)]">Enter your six-digit verification code.</p></div>
+        <div><h3 className="text-lg font-semibold text-[var(--portal-text)]">AiraSpark™ Authenticator</h3><p className="mt-1 text-sm text-[var(--portal-muted)]">Enter your six-digit verification code.</p></div>
         <div className="flex justify-center gap-2 sm:gap-3" onPaste={(event:ClipboardEvent<HTMLDivElement>)=>{const next=pasteTotpCode(event.clipboardData.getData("text"));if(next){event.preventDefault();setMfaDigits(next);setMfaCode(next.join(""));mfaInputRefs.current[Math.min(next.filter(Boolean).length,5)]?.focus();}}}>
           {mfaDigits.map((digit,index)=><input key={index} ref={node=>{mfaInputRefs.current[index]=node;}} aria-label={`Verification digit ${index+1}`} value={digit} onChange={event=>{const result=enterTotpDigit(mfaDigits,index,event.target.value);setMfaDigits(result.digits);setMfaCode(result.digits.join(""));mfaInputRefs.current[result.focusIndex]?.focus();}} onKeyDown={(event:KeyboardEvent<HTMLInputElement>)=>{if(event.key==="Backspace"){const target=totpBackspaceFocus(mfaDigits,index);if(target!==index)mfaInputRefs.current[target]?.focus();}}} inputMode="numeric" autoComplete={index===0?"one-time-code":"off"} pattern="[0-9]?" maxLength={1} required className="h-12 w-10 rounded-lg border border-[var(--portal-border)] bg-[var(--portal-card)] text-center font-mono text-xl text-[var(--portal-text)] outline-none focus:border-[var(--portal-accent)] sm:h-14 sm:w-12"/>)}
         </div>
@@ -262,7 +278,7 @@ export default function Login() {
         </button>
         <button className={tabClass("login")} onClick={() => setTab("login")}><UserCircle className="w-3.5 h-3.5 inline mr-1" />Login ID</button>
         <button className={tabClass("authenticator")} onClick={() => setTab("authenticator")}>Authenticator Code</button>
-        <button className={tabClass("qr")} onClick={() => navigate("/employee/scan-login")}>Scan Employee Login QR</button>
+        <button className={tabClass("qr")} onClick={() => navigate("/employee/scan-login")}>Login QR</button>
       </div>
 
       <label className="flex items-center gap-2 mb-4 cursor-pointer">
@@ -275,9 +291,8 @@ export default function Login() {
         <span className="text-sm text-[var(--portal-muted)]">Remember me</span>
       </label>
 
-      {(tab === "email" || tab === "authenticator") && (
+      {tab === "email" && (
         <form onSubmit={handleEmailLogin} className="space-y-4">
-          {tab === "authenticator" && <div className="rounded-xl border border-[var(--portal-border)] p-3"><p className="font-medium text-[var(--portal-text)]">Step 1: Verify account credentials</p><p className="mt-1 text-xs text-[var(--portal-muted)]">Firebase will ask for your authenticator code in Step 2.</p></div>}
           <div>
             <label className="portal-label">Email</label>
             <div className="relative">
@@ -327,6 +342,11 @@ export default function Login() {
           </button>
         </form>
       )}
+
+      {tab === "authenticator" && <form onSubmit={handleAuthenticatorCodeLogin} className="space-y-4">
+        <label className="block space-y-2"><span className="portal-label">Authenticator Code</span><input type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required value={authenticatorCode} onChange={event => setAuthenticatorCode(event.target.value.replace(/\D/g, "").slice(0, 6))} className="portal-input text-center font-mono text-2xl tracking-[.45em]" aria-label="Six-digit Authenticator Code" placeholder="000000" /></label>
+        <button type="submit" disabled={submitting || authenticatorCode.length !== 6} className="portal-btn-primary w-full disabled:opacity-50">{submitting ? "Verifying…" : "Sign In"}<ArrowRight className="w-4 h-4" /></button>
+      </form>}
 
       {tab === "login" && (
         <form onSubmit={handleLoginId} className="space-y-4">

@@ -92,7 +92,7 @@ export default function EmployeeQrScanner() {
   const [checkingCard, setCheckingCard] = useState(false);
   const [error, setError] = useState("");
   const [manual, setManual] = useState("");
-  const [scanMessage, setScanMessage] = useState("Scan the login QR printed on the back of your AiraSpark employee ID.");
+  const [scanMessage, setScanMessage] = useState("Scan the Login QR printed on the back of your AiraSpark™ employee ID.");
   const [diagnostics, setDiagnostics] = useState(emptyDiagnostics);
   const [cameraAttempt, setCameraAttempt] = useState(0);
 
@@ -156,7 +156,7 @@ export default function EmployeeQrScanner() {
     stopCamera();
     setCheckingCard(true);
     setError("");
-    setScanMessage("Validating employee login QR securely…");
+    setScanMessage("Validating Login QR securely…");
     try {
       await checkPhysicalCardReference(reference);
       navigate(`/employee/scan/${reference}`);
@@ -174,7 +174,7 @@ export default function EmployeeQrScanner() {
     stopCamera();
     setCheckingCard(true);
     setError("");
-    setScanMessage("Validating employee login QR securely…");
+    setScanMessage("Validating Login QR securely…");
     try {
       const result = await loginWithEmployeeQr(credential);
       const user = auth.currentUser;
@@ -185,7 +185,7 @@ export default function EmployeeQrScanner() {
       navigate(ROLE_DASHBOARD_PATHS[role as keyof typeof ROLE_DASHBOARD_PATHS] || "/employee", { replace: true });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to sign in with this employee QR.");
-      setScanMessage("Scan a current AiraSpark employee login QR.");
+      setScanMessage("Scan a current AiraSpark™ Login QR.");
     } finally {
       checkingRef.current = false;
       setCheckingCard(false);
@@ -267,7 +267,7 @@ export default function EmployeeQrScanner() {
 
       setCamera(true);
       setStarting(false);
-      setScanMessage("Live preview ready. Hold your employee login QR inside the frame.");
+      setScanMessage("Live preview ready. Hold your Login QR inside the frame.");
       setDiagnostics(current => ({ ...current, stream: "live", trackCount: stream!.getVideoTracks().length, trackReadyState: stream!.getVideoTracks().map(track => track.readyState).join(", "), videoPlayback: "playing", videoDimensions: `${video.videoWidth} × ${video.videoHeight}`, decoder: "starting ZXing" }));
 
       const reader = new BrowserQRCodeReader();
@@ -281,7 +281,7 @@ export default function EmployeeQrScanner() {
         }
         const reference = cardReferenceFrom(result.getText());
         if (!reference) {
-          setError("This is not a current AiraSpark employee login QR. Try the QR printed on the back of your ID card.");
+          setError("This is not a current AiraSpark™ Login QR. Try the QR printed on the back of your ID card.");
           setScanMessage("Keep scanning the employee card QR.");
           return;
         }
@@ -312,5 +312,5 @@ export default function EmployeeQrScanner() {
     void validateAndContinue(reference);
   }
 
-  return <main className="min-h-screen bg-slate-950 px-4 py-6 text-white sm:grid sm:place-items-center sm:py-8"><section className="mx-auto w-full max-w-lg rounded-3xl border border-slate-800 bg-slate-900 p-5 sm:p-7"><p className="text-xs font-semibold uppercase tracking-[.22em] text-cyan-300">AiraSpark identity</p><h1 className="mt-3 text-2xl font-bold">Scan Employee Login QR</h1><p className="mt-2 text-sm leading-6 text-slate-300">Use your phone camera to scan the passwordless employee login QR printed on the back of your existing AiraSpark ID card. The server validates the credential, creates a device session, and opens your assigned portal.</p><div className="relative mt-5 aspect-square overflow-hidden rounded-2xl bg-black"><video ref={videoRef} autoPlay muted playsInline className={`h-full w-full object-cover ${camera ? "" : "invisible"}`}/>{!camera && <div className="absolute inset-0 grid place-items-center px-6 text-center text-slate-400">{starting ? "Opening your camera…" : "Live camera preview appears here after you allow access."}</div>}{camera && <><div className="pointer-events-none absolute inset-[12%] rounded-2xl border-2 border-cyan-300/90 shadow-[0_0_0_999px_rgba(0,0,0,0.2)]"/><div className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-black/70 px-3 py-1.5 text-xs font-medium text-white">{scanMessage}</div></>}</div>{!camera && <button type="button" disabled={starting || checkingCard} onClick={() => void startCamera()} className="mt-4 w-full rounded-xl bg-cyan-600 px-5 py-3.5 font-semibold disabled:opacity-60">{starting ? "Opening camera…" : checkingCard ? "Checking employee card…" : cameraAttempt ? "Try camera again" : "Open camera and scan login QR"}</button>}{camera && <button type="button" onClick={stopCamera} className="mt-3 w-full rounded-xl border border-slate-600 px-5 py-3">Stop camera</button>}{checkingCard && <p role="status" className="mt-3 text-center text-sm text-cyan-200">Checking the card reference without revealing employee details…</p>}{error && <p role="alert" className="mt-3 rounded-xl border border-amber-400/20 bg-amber-400/10 p-3 text-sm text-amber-100">{error}</p>}<form onSubmit={submit} className="mt-6 space-y-3 border-t border-slate-700 pt-5"><label className="block text-sm text-slate-300">Manual fallback: paste the employee login QR content<input value={manual} onChange={event => setManual(event.target.value)} className="mt-2 w-full rounded-xl border border-slate-700 bg-slate-800 p-3 text-white" placeholder="AS-EMP-LOGIN:…" autoCapitalize="off" autoCorrect="off" spellCheck={false}/></label><button disabled={checkingCard} className="w-full rounded-xl border border-slate-600 px-4 py-3 font-medium disabled:opacity-50">{checkingCard ? "Checking card…" : "Continue to verification"}</button></form><Link to="/login" className="mt-5 block text-center text-sm text-cyan-300 underline">Sign in without scanning</Link><p className="mt-4 text-xs text-slate-500">Expired, revoked, and invalid login credentials are rejected by the server. Treat the printed QR like a password and report a lost card immediately.</p>{showCameraDiagnostics&&<details className="mt-5 rounded-xl border border-slate-700 bg-slate-950/70 p-3 text-xs text-slate-300"><summary className="cursor-pointer font-medium text-cyan-200">Camera diagnostics (development/preview only)</summary><dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-2"><dt>Secure context</dt><dd>{String(window.isSecureContext)}</dd><dt>Camera permission</dt><dd>{diagnostics.permission}</dd><dt>Camera stream</dt><dd>{diagnostics.stream}</dd><dt>Track count</dt><dd>{diagnostics.trackCount}</dd><dt>Track ready state</dt><dd>{diagnostics.trackReadyState}</dd><dt>Video playback</dt><dd>{diagnostics.videoPlayback}</dd><dt>Video dimensions</dt><dd>{diagnostics.videoDimensions}</dd><dt>QR decoder</dt><dd>{diagnostics.decoder}</dd></dl></details>}</section></main>;
+  return <main className="min-h-screen bg-slate-950 px-4 py-6 text-white sm:grid sm:place-items-center sm:py-8"><section className="mx-auto w-full max-w-lg rounded-3xl border border-slate-800 bg-slate-900 p-5 sm:p-7"><p className="text-xs font-semibold uppercase tracking-[.22em] text-cyan-300">AiraSpark™ identity</p><h1 className="mt-3 text-2xl font-bold">Login QR</h1><p className="mt-2 text-sm leading-6 text-slate-300">Use your phone camera to scan the passwordless Login QR printed on the back of your existing AiraSpark™ ID card. The server validates the credential, creates a device session, and opens your assigned portal.</p><div className="relative mt-5 aspect-square overflow-hidden rounded-2xl bg-black"><video ref={videoRef} autoPlay muted playsInline className={`h-full w-full object-cover ${camera ? "" : "invisible"}`}/>{!camera && <div className="absolute inset-0 grid place-items-center px-6 text-center text-slate-400">{starting ? "Opening your camera…" : "Live camera preview appears here after you allow access."}</div>}{camera && <><div className="pointer-events-none absolute inset-[12%] rounded-2xl border-2 border-cyan-300/90 shadow-[0_0_0_999px_rgba(0,0,0,0.2)]"/><div className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-black/70 px-3 py-1.5 text-xs font-medium text-white">{scanMessage}</div></>}</div>{!camera && <button type="button" disabled={starting || checkingCard} onClick={() => void startCamera()} className="mt-4 w-full rounded-xl bg-cyan-600 px-5 py-3.5 font-semibold disabled:opacity-60">{starting ? "Opening camera…" : checkingCard ? "Checking employee card…" : cameraAttempt ? "Try camera again" : "Open camera and scan Login QR"}</button>}{camera && <button type="button" onClick={stopCamera} className="mt-3 w-full rounded-xl border border-slate-600 px-5 py-3">Stop camera</button>}{checkingCard && <p role="status" className="mt-3 text-center text-sm text-cyan-200">Checking the card reference without revealing employee details…</p>}{error && <p role="alert" className="mt-3 rounded-xl border border-amber-400/20 bg-amber-400/10 p-3 text-sm text-amber-100">{error}</p>}<form onSubmit={submit} className="mt-6 space-y-3 border-t border-slate-700 pt-5"><label className="block text-sm text-slate-300">Manual fallback: paste the Login QR content<input value={manual} onChange={event => setManual(event.target.value)} className="mt-2 w-full rounded-xl border border-slate-700 bg-slate-800 p-3 text-white" placeholder="AS-EMP-LOGIN:…" autoCapitalize="off" autoCorrect="off" spellCheck={false}/></label><button disabled={checkingCard} className="w-full rounded-xl border border-slate-600 px-4 py-3 font-medium disabled:opacity-50">{checkingCard ? "Checking card…" : "Continue to verification"}</button></form><Link to="/login" className="mt-5 block text-center text-sm text-cyan-300 underline">Sign in without scanning</Link><p className="mt-4 text-xs text-slate-500">Expired, revoked, and invalid login credentials are rejected by the server. Treat the printed QR like a password and report a lost card immediately.</p>{showCameraDiagnostics&&<details className="mt-5 rounded-xl border border-slate-700 bg-slate-950/70 p-3 text-xs text-slate-300"><summary className="cursor-pointer font-medium text-cyan-200">Camera diagnostics (development/preview only)</summary><dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-2"><dt>Secure context</dt><dd>{String(window.isSecureContext)}</dd><dt>Camera permission</dt><dd>{diagnostics.permission}</dd><dt>Camera stream</dt><dd>{diagnostics.stream}</dd><dt>Track count</dt><dd>{diagnostics.trackCount}</dd><dt>Track ready state</dt><dd>{diagnostics.trackReadyState}</dd><dt>Video playback</dt><dd>{diagnostics.videoPlayback}</dd><dt>Video dimensions</dt><dd>{diagnostics.videoDimensions}</dd><dt>QR decoder</dt><dd>{diagnostics.decoder}</dd></dl></details>}</section></main>;
 }

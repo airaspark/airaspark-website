@@ -1,6 +1,6 @@
 import type { IdPrefix } from "@/types";
 
-export const APP_NAME = "AiraSpark";
+export const APP_NAME = "AiraSpark™";
 export const SUPPORT_EMAIL = "contact@airaspark.com";
 
 export const ID_PREFIXES: Record<

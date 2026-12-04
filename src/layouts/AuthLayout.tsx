@@ -10,12 +10,12 @@ export default function AuthLayout() {
           <div className="absolute bottom-0 right-0 w-[300px] h-[300px] bg-[#2563EB]/10 rounded-full blur-[80px]" />
         </div>
         <div className="relative z-10 flex flex-col justify-center px-16">
-          <img src={logo} alt="AiraSpark" className="w-16 h-16 mb-8" />
+          <img src={logo} alt="AiraSpark™" className="w-16 h-16 mb-8" />
           <h1 className="text-4xl font-display font-bold text-white mb-4">
-            AiraSpark  Portal
+            AiraSpark™ Portal
           </h1>
           <p className="text-[#94A3B8] text-lg leading-relaxed max-w-md">
-             Secure access for AiraSpark customers.
+             Secure access for AiraSpark™ customers.
             Sign in using your assigned account to access your personalized workspace.
           </p>
         </div>

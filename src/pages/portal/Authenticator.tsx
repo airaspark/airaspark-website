@@ -1,7 +1,101 @@
-import { useEffect, useState, type FormEvent } from "react";
-import QRCode from "qrcode";
-import { beginTotpEnrollment, confirmTotpEnrollment, disableTotpFactor, listTotpFactors, type TotpSetup } from "@/services/totp.service";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { MultiFactorInfo } from "firebase/auth";
 import { createEmployeeRecoveryCodes } from "@/services/employee.service";
-const inputClass="w-full rounded-xl border border-[var(--portal-border)] bg-[var(--portal-card)] px-4 py-3 text-[var(--portal-text)] outline-none focus:border-[var(--portal-accent)]";
-export default function Authenticator(){const [factors,setFactors]=useState<MultiFactorInfo[]>([]);const [setup,setSetup]=useState<TotpSetup|null>(null);const [qr,setQr]=useState("");const [code,setCode]=useState("");const [busy,setBusy]=useState(false);const [message,setMessage]=useState("");const [recoveryCodes,setRecoveryCodes]=useState<string[]>([]);async function refresh(){setFactors(await listTotpFactors());}useEffect(()=>{void refresh().catch(e=>setMessage(e instanceof Error?e.message:"Unable to check authenticator status."));},[]);async function start(){setBusy(true);setMessage("");try{const value=await beginTotpEnrollment();setSetup(value);setQr(await QRCode.toDataURL(value.uri,{width:220,margin:1}));}catch(e){setMessage(e instanceof Error?e.message:"Unable to start enrollment. Confirm TOTP MFA is enabled for this Firebase project.");}finally{setBusy(false);}}async function enroll(event:FormEvent){event.preventDefault();if(!setup)return;setBusy(true);setMessage("");try{await confirmTotpEnrollment(setup,code);setSetup(null);setCode("");await refresh();setMessage("AiraSpark Authenticator is enrolled.");}catch(e){setMessage(e instanceof Error?e.message:"The code could not be verified. Check the time on your authenticator and try again.");}finally{setBusy(false);}}async function generateCodes(){setBusy(true);setMessage("");try{setRecoveryCodes(await createEmployeeRecoveryCodes());}catch(e){setMessage(e instanceof Error?e.message:"Could not generate recovery codes. Sign in again and retry.");}finally{setBusy(false);}}async function disable(uid:string){if(!window.confirm("Disable the TOTP authenticator for this account?"))return;setBusy(true);setMessage("");try{await disableTotpFactor(uid);await refresh();setMessage("Authenticator disabled.");}catch(e){setMessage(e instanceof Error?e.message:"Unable to disable this authenticator.");}finally{setBusy(false);}}return <section className="mx-auto max-w-3xl space-y-6 text-[var(--portal-text)]"><header><h1 className="text-3xl font-bold">AiraSpark Authenticator</h1><p className="mt-2 text-sm text-[var(--portal-muted)]">Add a six-digit time-based code as a second sign-in factor.</p></header>{message&&<p role="status" className="rounded-xl border border-[var(--portal-border)] p-4 text-sm">{message}</p>}<div className="portal-card rounded-2xl p-6"><h2 className="text-lg font-semibold">Authenticator status</h2>{factors.length?<div className="mt-4 space-y-3">{factors.map(f=><div key={f.uid} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--portal-border)] p-4"><div><p className="font-medium">{f.displayName||"AiraSpark Authenticator"}</p><p className="mt-1 text-xs text-[var(--portal-muted)]">Enrolled {new Date(f.enrollmentTime).toLocaleDateString()}</p></div><button disabled={busy} onClick={()=>void disable(f.uid)} className="rounded-lg border border-red-400/30 px-3 py-2 text-sm text-red-300">Disable</button></div>)}</div>:<div className="mt-4"><p className="text-sm text-[var(--portal-muted)]">No TOTP factor is enrolled on this Firebase account.</p><button disabled={busy||!!setup} onClick={()=>void start()} className="mt-4 rounded-xl bg-[var(--portal-accent)] px-5 py-3 font-semibold text-white disabled:opacity-50">{busy?"Preparing…":"Set up authenticator"}</button></div>} {factors.length>0&&<div className="mt-5 border-t border-[var(--portal-border)] pt-5"><h3 className="font-semibold">Recovery codes</h3><p className="mt-1 text-sm text-[var(--portal-muted)]">Generate ten one-use codes. Generating a new set replaces every previous code.</p><button type="button" disabled={busy} onClick={()=>void generateCodes()} className="mt-3 rounded-xl border border-[var(--portal-border)] px-4 py-2.5 text-sm">{busy?"Generating…":"Generate recovery codes"}</button>{recoveryCodes.length>0&&<div className="mt-4 rounded-xl border border-amber-400/30 bg-amber-500/10 p-4"><p className="text-sm text-amber-100">Save these now. They are shown once and stored only as salted hashes.</p><div className="mt-3 grid grid-cols-2 gap-2 font-mono text-sm">{recoveryCodes.map(value=><code key={value} className="rounded bg-black/20 p-2">{value}</code>)}</div><button type="button" onClick={()=>setRecoveryCodes([])} className="mt-4 text-sm text-amber-100 underline">I saved these codes</button></div>}</div>}</div>{setup&&<form onSubmit={enroll} className="portal-card space-y-5 rounded-2xl p-6"><div><h2 className="text-lg font-semibold">Scan and confirm</h2><p className="mt-2 text-sm text-[var(--portal-muted)]">Scan this setup QR with a TOTP authenticator, then enter its current six-digit code.</p></div>{qr&&<img src={qr} alt="TOTP authenticator setup QR" className="h-56 w-56 rounded-xl bg-white p-3"/>}<div><label className="text-xs text-[var(--portal-muted)]">Manual setup key</label><code className="mt-1 block break-all rounded-lg bg-black/20 p-3 font-mono text-sm">{setup.secretKey}</code></div><label className="block space-y-2 text-sm"><span>Six-digit code</span><input value={code} onChange={e=>setCode(e.target.value.replace(/\D/g,"").slice(0,6))} inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" required className={inputClass}/></label><div className="flex gap-3"><button type="button" onClick={()=>setSetup(null)} className="rounded-xl border border-[var(--portal-border)] px-4 py-3">Cancel</button><button disabled={busy||code.length!==6} className="rounded-xl bg-[var(--portal-accent)] px-5 py-3 font-semibold text-white disabled:opacity-50">{busy?"Verifying…":"Confirm enrollment"}</button></div><p className="text-xs text-[var(--portal-muted)]">The setup key is shown only during enrollment; AiraSpark does not save it in Firestore.</p></form>}</section>}
+import { issueAuthenticatorCode } from "@/services/employeeLogin.service";
+import { listTotpFactors } from "@/services/totp.service";
+
+export default function Authenticator() {
+  const [code, setCode] = useState("");
+  const [expiresAt, setExpiresAt] = useState(0);
+  const [now, setNow] = useState(Date.now());
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [factors, setFactors] = useState<MultiFactorInfo[]>([]);
+  const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
+  const [recoveryBusy, setRecoveryBusy] = useState(false);
+  const [recoveryMessage, setRecoveryMessage] = useState("");
+  const refreshing = useRef(false);
+  const remaining = Math.max(0, Math.ceil((expiresAt - now) / 1000));
+
+  const refreshCode = useCallback(async () => {
+    if (refreshing.current) return;
+    refreshing.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await issueAuthenticatorCode();
+      setCode(result.code);
+      setExpiresAt(result.expiresAt);
+      setNow(Date.now());
+    } catch (cause) {
+      setCode("");
+      setExpiresAt(0);
+      setError(cause instanceof Error ? cause.message : "Could not generate a code. Sign in again and retry.");
+    } finally {
+      refreshing.current = false;
+      setBusy(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshCode();
+    const timer = window.setInterval(() => setNow(Date.now()), 250);
+    return () => window.clearInterval(timer);
+  }, [refreshCode]);
+
+  useEffect(() => {
+    if (expiresAt > 0 && remaining === 0) {
+      setCode("");
+      void refreshCode();
+    }
+  }, [expiresAt, remaining, refreshCode]);
+
+  useEffect(() => {
+    void listTotpFactors().then(setFactors).catch(() => setFactors([]));
+  }, []);
+
+  async function generateRecoveryCodes() {
+    setRecoveryBusy(true);
+    setRecoveryMessage("");
+    try {
+      setRecoveryCodes(await createEmployeeRecoveryCodes());
+    } catch (cause) {
+      setRecoveryMessage(cause instanceof Error ? cause.message : "Could not generate recovery codes.");
+    } finally {
+      setRecoveryBusy(false);
+    }
+  }
+
+  return <section className="mx-auto max-w-3xl space-y-6 text-[var(--portal-text)]">
+    <header>
+      <h1 className="text-3xl font-bold">AiraSpark™ Authenticator</h1>
+      <p className="mt-2 text-sm text-[var(--portal-muted)]">Your signed-in employee device can generate a six-digit code. Each code expires after 20 seconds.</p>
+    </header>
+
+    <div className="portal-card rounded-2xl p-6 sm:p-8">
+      <div className="text-center">
+        <h2 className="text-lg font-semibold">Authenticator Code</h2>
+        <p className="mt-2 text-sm text-[var(--portal-muted)]">Enter this code in the Authenticator Code option on the sign-in page.</p>
+        <div aria-live="polite" aria-label={code ? `Authenticator Code ${code}` : "Authenticator Code unavailable"} className="mt-7 rounded-2xl border border-[var(--portal-border)] bg-black/15 px-4 py-7">
+          <p className="font-mono text-4xl font-bold tracking-[.32em] sm:text-5xl" aria-hidden="true">{code || (busy ? "······" : "------")}</p>
+          {code && <p className="mt-4 text-sm text-[var(--portal-muted)]">Refreshes in <span className="font-semibold tabular-nums text-[var(--portal-text)]">{remaining}s</span></p>}
+          {!code && !busy && <p className="mt-4 text-sm text-[var(--portal-muted)]">No active code</p>}
+        </div>
+      </div>
+      {error && <p role="alert" className="mt-5 rounded-xl border border-red-400/30 bg-red-500/10 p-4 text-sm text-red-200">{error}</p>}
+      <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+        <button type="button" disabled={busy || remaining > 0} onClick={() => void refreshCode()} className="rounded-xl bg-[var(--portal-accent)] px-5 py-3 font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">{busy ? "Generating…" : "Generate code"}</button>
+      </div>
+      <p className="mt-5 text-center text-xs leading-5 text-[var(--portal-muted)]">Keep this code private. It is bound to your active employee session, expires automatically, and can be accepted once.</p>
+    </div>
+
+    {factors.length > 0 && <div className="portal-card rounded-2xl p-6">
+      <h2 className="font-semibold">Firebase authenticator recovery</h2>
+      <p className="mt-2 text-sm text-[var(--portal-muted)]">Firebase TOTP is a separate sign-in factor. The code above is generated from this authenticated session and is not a Firebase TOTP code.</p>
+      <p className="mt-2 text-xs text-[var(--portal-muted)]">Firebase TOTP is enrolled on this account. Recovery codes are shown once and replace the prior set.</p>
+      <button type="button" disabled={recoveryBusy} onClick={() => void generateRecoveryCodes()} className="mt-4 rounded-xl border border-[var(--portal-border)] px-4 py-2.5 text-sm disabled:opacity-50">{recoveryBusy ? "Generating…" : "Generate recovery codes"}</button>
+      {recoveryMessage && <p role="alert" className="mt-3 text-sm text-amber-200">{recoveryMessage}</p>}
+      {recoveryCodes.length > 0 && <div className="mt-4 rounded-xl border border-amber-400/30 bg-amber-500/10 p-4"><p className="text-sm text-amber-100">Save these now. They are shown once and stored only as salted hashes.</p><div className="mt-3 grid grid-cols-2 gap-2 font-mono text-sm">{recoveryCodes.map(value => <code key={value} className="rounded bg-black/20 p-2">{value}</code>)}</div><button type="button" onClick={() => setRecoveryCodes([])} className="mt-4 text-sm text-amber-100 underline">I saved these codes</button></div>}
+    </div>}
+  </section>;
+}

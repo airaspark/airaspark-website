@@ -15,7 +15,7 @@ export default function ReviewStats() {
         </h1>
 
         <p className="max-w-3xl mx-auto mt-6 text-lg text-gray-400 leading-8">
-          Thank you for your precious time and for choosing AiraSpark . We value your feedback and would love to hear about your experience with our services. Your reviews help us improve and provide better solutions for our clients.
+          Thank you for your precious time and for choosing AiraSpark™. We value your feedback and would love to hear about your experience with our services. Your reviews help us improve and provide better solutions for our clients.
         </p>
 
       </div>

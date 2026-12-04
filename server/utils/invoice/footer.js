@@ -49,7 +49,7 @@ export function drawFooter(
     .fillColor(COLORS.TEXT)
     .text(
       invoice.notes ||
-      "Thank you for choosing AiraSpark Industries. We appreciate your trust and look forward to serving you again.",
+      "Thank you for choosing AiraSpark Industries™. We appreciate your trust and look forward to serving you again.",
       PAGE.MARGIN,
       y + 18,
       {
@@ -79,7 +79,7 @@ export function drawFooter(
     .fillColor(COLORS.MUTED)
     .text(
       invoice.terms ||
-      "This invoice is generated electronically and does not require a physical signature. All payments made are subject to AiraSpark Industries' terms of service.",
+      "This invoice is generated electronically and does not require a physical signature. All payments made are subject to the terms of service of AiraSpark Industries™.",
       PAGE.MARGIN,
       termsY + 18,
       {
