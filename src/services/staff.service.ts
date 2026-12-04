@@ -4,45 +4,39 @@ import {
   limit,
   query,
   where,
-  addDoc,
   updateDoc,
-  deleteDoc,
   doc,
-  orderBy,
 } from "firebase/firestore";
 
 import { db } from "@/firebase";
 import { COLLECTIONS } from "@/utils/constants";
-import { timestampToIso } from "@/services/idGenerator.service";
 import { auth } from "@/firebase";
+import { assignStaffRole, createStaffAccount, listStaffAccounts, permanentlyDeleteStaffAccount, updateStaffAccount } from "@/services/employee.service";
+import { normalizeStaffRecord } from "../../shared/staffRecords.js";
 
 export interface Staff {
   id: string;
+  employeeId?: string;
   staffId: string;
   firebaseUid: string | null;
   name: string;
   email: string;
   phone?: string;
-  role: "staff";
+  role: "ADMIN" | "STAFF" | "HR" | "FINANCE" | "MARKETING" | "TECH" | "OPERATIONS";
   active: boolean;
+  status?: string;
   createdAt: string;
+  department?: string;
+  designation?: string;
+  jobRole?: string;
+  sourceType: "staff" | "employees";
 }
 
 function mapStaffDoc(
   id: string,
   data: Record<string, unknown>
 ): Staff {
-  return {
-    id,
-    staffId: data.staffId as string,
-    firebaseUid: (data.firebaseUid as string) ?? null,
-    name: data.name as string,
-    email: data.email as string,
-    phone: (data.phone as string) ?? "",
-    role: "staff",
-    active: (data.active as boolean) ?? true,
-    createdAt: timestampToIso(data.createdAt as never),
-  };
+  return normalizeStaffRecord(id, data, String(data.sourceType || "staff")) as Staff;
 }
 
 export async function getStaffByEmail(
@@ -106,31 +100,16 @@ export async function getStaffByPhone(
 }
 
 export async function getStaff() {
-
-  const q = query(
-    collection(db, COLLECTIONS.staff),
-    orderBy("createdAt", "desc")
-  );
-
-  const snapshot = await getDocs(q);
-
-  return snapshot.docs.map((docSnap) =>
-    mapStaffDoc(docSnap.id, docSnap.data())
-  );
+  const records = await listStaffAccounts();
+  return records.map((record) => mapStaffDoc(record.id, record));
 }
 
 export async function createStaff(
   data: Record<string, unknown>
-) {
-
-  return await addDoc(
-    collection(db, COLLECTIONS.staff),
-    {
-      ...data,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    }
-  );
+): Promise<{ id: string; staffId: string; employeeId?: string }> {
+  const result = await createStaffAccount(data);
+  const employeeId = typeof result.staff.employeeId === "string" ? result.staff.employeeId : undefined;
+  return { id: result.staff.id, staffId: employeeId || String(result.staff.staffId), employeeId };
 }
 
 export async function updateStaff(
@@ -138,22 +117,20 @@ export async function updateStaff(
   data: Record<string, unknown>
 ) {
 
-  return await updateDoc(
-    doc(db, COLLECTIONS.staff, id),
-    {
-      ...data,
-      updatedAt: new Date(),
-    }
-  );
+  const { role, ...profile } = data;
+  await updateStaffAccount(id, { ...profile, sourceType: data.sourceType });
+  if (typeof role === "string" && ["STAFF", "HR", "FINANCE", "MARKETING", "TECH", "OPERATIONS"].includes(role)) await assignStaffRole(id, role as "STAFF" | "HR" | "FINANCE" | "MARKETING" | "TECH" | "OPERATIONS", data.sourceType === "employees" ? "employees" : "staff");
 }
 
 export async function deleteStaff(
-  id: string
+  id: string,
+  sourceType: "staff" | "employees" = "staff"
 ) {
+  return updateStaffAccount(id, { active: false, sourceType });
+}
 
-  return await deleteDoc(
-    doc(db, COLLECTIONS.staff, id)
-  );
+export async function permanentlyDeleteStaff(id: string, sourceType: "staff" | "employees" = "staff") {
+  return permanentlyDeleteStaffAccount(id, sourceType);
 }
 
 export async function getStaffByStaffId(

@@ -1,6 +1,7 @@
 import express from "express";
 import multer from "multer";
 import { auth, firestore, storage } from "../firebaseAdmin.js";
+import { resolvePrincipal } from "../utils/authorization.js";
 
 const router = express.Router();
 
@@ -37,28 +38,10 @@ async function requireFirebaseUser(req, res, next) {
   }
 }
 
-async function requireAdminOrStaff(req, res, next) {
+async function requireAdminOrFinance(req, res, next) {
   try {
-    const admin = await firestore
-      .collection("admins")
-      .doc(req.firebaseUser.uid)
-      .get();
-
-    if (admin.exists) {
-      req.role = "admin";
-      return next();
-    }
-
-    const staff = await firestore
-      .collection("staff")
-      .where("firebaseUid", "==", req.firebaseUser.uid)
-      .limit(1)
-      .get();
-
-    if (!staff.empty) {
-      req.role = "staff";
-      return next();
-    }
+    const principal = await resolvePrincipal(req.firebaseUser.uid);
+    if (["ADMIN", "FINANCE"].includes(principal.role)) { req.role = principal.role.toLowerCase(); return next(); }
 
     return res.status(403).json({
       success: false,
@@ -83,7 +66,7 @@ UPLOAD PDF
 router.post(
   "/:receiptId/upload",
   requireFirebaseUser,
-  requireAdminOrStaff,
+  requireAdminOrFinance,
   upload.single("pdf"),
   async (req, res) => {
     try {
@@ -164,7 +147,7 @@ DELETE PDF
 router.delete(
   "/:receiptId/pdf",
   requireFirebaseUser,
-  requireAdminOrStaff,
+  requireAdminOrFinance,
   async (req, res) => {
     try {
       const receiptId = req.params.receiptId;

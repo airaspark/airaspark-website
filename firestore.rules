@@ -7,20 +7,53 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function hasActiveProfile() {
+      return request.auth != null
+        && request.auth.token.aeisLinked == true
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isLinked == true
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.accountActive != false
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == request.auth.token.aeisRole;
+    }
+
     function getUserData() {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
     }
 
     function isAdmin() {
-      return isAuthenticated() && getUserData().role == "admin";
+      return hasActiveProfile() && request.auth.token.aeisRole == "admin" && getUserData().role == "admin";
+    }
+
+    function isHR() {
+      return hasActiveProfile() && request.auth.token.aeisRole == "hr" && getUserData().role == "hr";
+    }
+
+    function isFinance() {
+      return hasActiveProfile() && request.auth.token.aeisRole == "finance" && getUserData().role == "finance";
+    }
+
+    function isMarketing() {
+      return hasActiveProfile() && request.auth.token.aeisRole == "marketing" && getUserData().role == "marketing";
+    }
+
+    function isTech() {
+      return hasActiveProfile() && request.auth.token.aeisRole == "tech" && getUserData().role == "tech";
+    }
+
+    function isOperations() {
+      return hasActiveProfile() && request.auth.token.aeisRole == "operations" && getUserData().role == "operations";
+    }
+
+    function isEmployee() {
+      return isHR() || isFinance() || isMarketing() || isTech() || isOperations() || isStaff();
     }
 
     function isStaff() {
-      return isAuthenticated() && getUserData().role == "staff";
+      return hasActiveProfile() && (request.auth.token.aeisRole == "staff" || request.auth.token.aeisRole == "employee") && (getUserData().role == "staff" || getUserData().role == "employee");
     }
 
     function isCustomer() {
-      return isAuthenticated() && getUserData().role == "customer";
+      return hasActiveProfile() && request.auth.token.aeisRole == "customer" && getUserData().role == "customer";
     }
 
     function isOwner(userId) {
@@ -35,9 +68,17 @@ service cloud.firestore {
 
       allow read: if isOwner(userId) || isAdmin();
 
-      allow create: if isOwner(userId);
+      allow create: if isOwner(userId)
+        && request.resource.data.role == request.auth.token.aeisRole
+        && request.resource.data.entityId == request.auth.token.aeisEntityId
+        && request.resource.data.isLinked == request.auth.token.aeisLinked
+        && request.resource.data.accountActive != false;
 
-      allow update: if isOwner(userId) || isAdmin();
+      allow update: if isAdmin() || (isOwner(userId)
+        && request.resource.data.role == request.auth.token.aeisRole
+        && request.resource.data.entityId == request.auth.token.aeisEntityId
+        && request.resource.data.isLinked == request.auth.token.aeisLinked
+        && request.resource.data.accountActive == resource.data.accountActive);
 
       allow delete: if isAdmin();
     }
@@ -84,19 +125,24 @@ service cloud.firestore {
 
       // Read own profile
       allow read: if isAdmin()
+        || isHR()
         || (
-          isAuthenticated()
+          hasActiveProfile()
           && resource.data.firebaseUid == request.auth.uid
         );
 
       // Admin always allowed
-      allow create, delete: if isAdmin();
+      allow create, delete: if false;
 
       // Updates
       allow update: if
 
         // Admin
         isAdmin()
+
+        || (isHR() && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          "name", "email", "phone", "photo", "department", "designation", "joiningDate", "managerEmployeeId", "referenceName", "updatedAt"
+        ]))
 
         ||
 
@@ -106,14 +152,16 @@ service cloud.firestore {
           && resource.data.firebaseUid == null
           && request.resource.data.firebaseUid == request.auth.uid
           && request.resource.data.profileCompleted == true
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["firebaseUid", "profileCompleted", "name", "email", "phone", "photo", "googleLinked", "updatedAt"])
         )
 
         ||
 
         // Existing Staff
         (
-          isAuthenticated()
+          hasActiveProfile()
           && resource.data.firebaseUid == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["name", "email", "phone", "photo", "googleLinked", "profileCompleted", "updatedAt"])
         );
     }
 
@@ -136,6 +184,7 @@ service cloud.firestore {
 
       allow read: if isAdmin()
         || (isStaff() && request.auth.uid in resource.data.assignedStaffIds)
+        || ((isMarketing() || isTech() || isOperations()) && request.auth.uid in resource.data.assignedStaffIds)
         || (isCustomer() && resource.data.customerId == getUserData().entityId);
 
       allow create, update: if isAdmin() || isStaff();
@@ -150,7 +199,7 @@ service cloud.firestore {
     match /payments/{paymentId} {
 
       allow read: if isAdmin()
-        || isStaff()
+        || isFinance()
         || (isCustomer() && resource.data.customerId == getUserData().entityId);
 
       allow write: if isAdmin();
@@ -158,16 +207,16 @@ service cloud.firestore {
 
     match /installments/{installmentId} {
       allow read: if isAdmin()
-        || isStaff()
+        || isFinance()
         || (isCustomer() && resource.data.customerId == getUserData().entityId);
-      allow write: if isAdmin() || isStaff();
+      allow write: if isAdmin();
     }
 
     match /receipts/{receiptId} {
       allow read: if isAdmin()
-        || isStaff()
+        || isFinance()
         || (isCustomer() && resource.data.customerId == getUserData().entityId);
-      allow write: if isAdmin();
+      allow write: if isAdmin() || isFinance();
     }
 
     // ===========================
@@ -177,6 +226,7 @@ service cloud.firestore {
     match /paymentRequests/{requestId} {
 
       allow read: if isAdmin()
+        || isFinance()
         || (isCustomer() && resource.data.customerId == getUserData().entityId);
 
       allow create: if isCustomer();
@@ -203,9 +253,9 @@ service cloud.firestore {
 
     match /documents/{documentId} {
 
-      allow read: if isAdmin() || isStaff() || isCustomer();
+      allow read: if isAdmin() || isHR() || (isCustomer() && resource.data.customerId == getUserData().entityId);
 
-      allow write: if isAdmin() || isStaff();
+      allow write: if isAdmin() || isHR() || (isCustomer() && request.resource.data.customerId == getUserData().entityId && request.resource.data.uploadedBy == request.auth.uid);
     }
 
     // ===========================
@@ -228,11 +278,10 @@ service cloud.firestore {
 
     match /activityLogs/{logId} {
 
+      // Activity is exposed to HR only through a server-side allowlist that strips role/security/QR events.
       allow read: if isAdmin();
 
-      allow create: if isAuthenticated();
-
-      allow update, delete: if isAdmin();
+      allow create, update, delete: if false;
     }
 
     // ===========================
@@ -241,9 +290,12 @@ service cloud.firestore {
 
     match /notifications/{notificationId} {
 
-      allow read, update: if isOwner(resource.data.userId);
+      allow read: if isOwner(resource.data.userId) || isAdmin();
 
-      allow create: if isAuthenticated();
+      allow update: if isOwner(resource.data.userId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["read", "readAt"]);
+
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
 
       allow delete: if isAdmin();
     }
@@ -257,6 +309,82 @@ service cloud.firestore {
       allow read: if isAuthenticated();
 
       allow write: if isAdmin();
+    }
+
+    match /attendance/{recordId} {
+      allow read: if isAdmin() || isHR() || (hasActiveProfile() && resource.data.uid == request.auth.uid);
+      allow create: if hasActiveProfile() && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if isAdmin() || isHR();
+    }
+
+    match /attendanceCorrectionRequests/{requestId} {
+      allow read: if isAdmin() || isHR() || (hasActiveProfile() && resource.data.uid == request.auth.uid);
+      allow create: if hasActiveProfile() && request.resource.data.uid == request.auth.uid;
+      allow update: if isAdmin() || isHR();
+      allow delete: if false;
+    }
+
+    match /leaveRequests/{requestId} {
+      allow read: if isAdmin() || isHR() || (hasActiveProfile() && resource.data.uid == request.auth.uid);
+      allow create: if hasActiveProfile() && request.resource.data.uid == request.auth.uid;
+      allow update: if isAdmin() || isHR();
+      allow delete: if false;
+    }
+
+    match /employeeTasks/{taskId} {
+      allow read: if isAdmin() || isHR() || (hasActiveProfile() && request.auth.uid in resource.data.assigneeUids);
+      allow create: if isAdmin() || isHR();
+      allow update: if isAdmin() || isHR() || (hasActiveProfile() && request.auth.uid in resource.data.assigneeUids && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["status", "progress", "updatedAt"]));
+      allow delete: if isAdmin();
+    }
+
+    match /dailyReports/{reportId} {
+      allow read: if isAdmin() || isHR() || (hasActiveProfile() && resource.data.uid == request.auth.uid);
+      allow create: if hasActiveProfile() && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    match /employeeQueries/{queryId} {
+      allow read: if isAdmin() || isHR() || (hasActiveProfile() && resource.data.uid == request.auth.uid);
+      allow create: if hasActiveProfile() && request.resource.data.uid == request.auth.uid;
+      allow update: if isAdmin() || isHR();
+      allow delete: if false;
+    }
+
+    match /customerQueries/{queryId} {
+      allow read, update: if isAdmin() || isHR();
+      allow create: if isCustomer() && request.resource.data.customerUid == request.auth.uid;
+      allow delete: if false;
+    }
+
+    match /employeeDocuments/{documentId} {
+      allow read: if isAdmin() || isHR() || (hasActiveProfile() && resource.data.uid == request.auth.uid);
+      allow create: if hasActiveProfile() && request.resource.data.uid == request.auth.uid;
+      allow update: if isAdmin() || isHR();
+      allow delete: if isAdmin();
+    }
+
+    match /announcements/{announcementId} {
+      allow read: if isAdmin() || isEmployee();
+      allow create, update: if isAdmin() || isHR();
+      allow delete: if isAdmin();
+    }
+
+    match /performanceReviews/{reviewId} {
+      allow read: if isAdmin() || isHR() || (hasActiveProfile() && resource.data.employeeUid == request.auth.uid && resource.data.employeeVisible == true);
+      allow create, update: if isAdmin() || isHR();
+      allow delete: if isAdmin();
+    }
+
+    match /payroll/{payrollId} {
+      allow read, create, update: if isAdmin() || isFinance();
+      allow delete: if isAdmin();
+    }
+
+    match /auditLogs/{eventId} {
+      // HR activity access is filtered through the authenticated server API so financial and security events stay hidden.
+      allow read: if isAdmin();
+      allow create, update, delete: if false;
     }
   }
 }

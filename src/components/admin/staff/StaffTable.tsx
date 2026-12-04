@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 
 import type { Staff } from "@/services/staff.service";
+import { EMPLOYEE_ROLE_LABELS } from "../../../../shared/aeisPermissions.js";
 
 interface Props {
   staff: Staff[];
@@ -15,6 +16,7 @@ interface Props {
   onEdit: (staff: Staff) => void;
   onDelete: (staff: Staff) => void;
   onLoginQr: (staff: Staff) => void;
+  canManageQr?: boolean;
 }
 
 export default function StaffTable({
@@ -23,6 +25,7 @@ export default function StaffTable({
   onEdit,
   onDelete,
   onLoginQr,
+  canManageQr = true,
 }: Props) {
   return (
     <div className="overflow-hidden rounded-3xl border border-gray-800 bg-gray-900">
@@ -33,7 +36,7 @@ export default function StaffTable({
 
           <tr className="text-left text-gray-400">
 
-            <th className="px-6 py-5">Staff ID</th>
+            <th className="px-6 py-5">Employee ID</th>
 
             <th className="px-6 py-5">Name</th>
 
@@ -41,6 +44,7 @@ export default function StaffTable({
 
             <th className="px-6 py-5">Status</th>
 
+            <th className="px-6 py-5">Employee Role</th>
             <th className="px-6 py-5">Profile</th>
 
             <th className="px-6 py-5 text-center">
@@ -98,6 +102,7 @@ export default function StaffTable({
 
               </td>
 
+              <td className="px-6 py-5"><span className="rounded-full bg-blue-500/10 px-3 py-1 text-sm text-blue-200">{EMPLOYEE_ROLE_LABELS[member.role] || "Normal Staff"}</span></td>
               <td className="px-6 py-5">
 
                 {member.name ? (
@@ -133,14 +138,14 @@ export default function StaffTable({
 
                   {/* Edit */}
 
-                  <button
+                  {canManageQr && <button
                     onClick={() => onLoginQr(member)}
                     title="Employee login QR"
                     aria-label={`Employee login QR for ${member.name || member.staffId}`}
                     className="text-cyan-400 hover:text-cyan-300 transition"
                   >
                     <QrCode size={19} />
-                  </button>
+                  </button>}
 
                   {/* Edit */}
 

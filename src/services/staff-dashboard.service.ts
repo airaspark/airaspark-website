@@ -13,7 +13,6 @@ async function authorizationHeader(): Promise<string> {
 export interface StaffDashboardStats {
   assignedCustomers: number;
   activeProjects: number;
-  pendingUploads: number;
   dueMilestones: number;
 }
 
@@ -25,18 +24,6 @@ export interface StaffProject {
   customerName: string;
   status: string;
   updatedAt: string;
-}
-
-export interface StaffPayment {
-  id: string;
-  paymentId: string;
-  customerId: string;
-  customerName: string;
-  projectId: string;
-  projectName: string;
-  amount: number;
-  paymentMethod: string | null;
-  paidAt: string;
 }
 
 export interface StaffCustomer {
@@ -54,8 +41,6 @@ export interface StaffDashboardResponse {
   stats: StaffDashboardStats;
 
   recentProjects: StaffProject[];
-
-  recentPayments: StaffPayment[];
 
   customers: StaffCustomer[];
 }

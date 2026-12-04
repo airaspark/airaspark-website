@@ -3,12 +3,27 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { auth, firestore } from "../firebaseAdmin.js";
 import { getAppCheck } from "firebase-admin/app-check";
 import { Timestamp } from "firebase-admin/firestore";
-import { employeeHasPermission, isActiveCardRecord, isActiveStaffRecord, isUnexpiredEmployeeLoginCredential, isValidCardReference, isValidEmployeeLoginCredential } from "../utils/aeisSecurity.js";
+import { isActiveCardRecord, isActiveStaffRecord, isUnexpiredEmployeeLoginCredential, isValidCardReference, isValidEmployeeLoginCredential } from "../utils/aeisSecurity.js";
+import { resolvePrincipal } from "../utils/authorization.js";
+import { validateStaffInput } from "../../shared/staffValidation.js";
+import { normalizeStaffRecords } from "../../shared/staffRecords.js";
+import { allocateEmployeeId } from "../utils/employeeId.js";
 
 const router = express.Router();
 const statusValues = new Set(["active", "inactive", "terminated"]);
+const employeeRoles = new Set(["STAFF", "HR", "FINANCE", "MARKETING", "TECH", "OPERATIONS"]);
 const permissionValues = new Set(["employee.read", "employee.write", "employee.cards.write"]);
-const profileFields = ["fullName", "photoUrl", "designation", "department", "officialEmail", "phone", "joiningDate", "managerEmployeeId", "status", "cardExpiresAt"];
+const profileFields = ["fullName", "photoUrl", "jobRole", "designation", "department", "officialEmail", "phone", "joiningDate", "managerEmployeeId", "status", "cardExpiresAt"];
+
+async function writeAudit(actorUid, actorRole, action, targetId, targetCollection, metadata = {}) {
+  try {
+    await firestore.collection("auditLogs").add({ actorUid, actorRole: String(actorRole).toLowerCase(), action, targetId, targetCollection, metadata, createdAt: Timestamp.now() });
+  } catch (error) {
+    // Auditing is best-effort after the business transaction; do not turn a
+    // successful employee write into a retry that could create a duplicate.
+    console.error(`Unable to write ${action} audit event:`, error);
+  }
+}
 
 async function allowPublicCardCheck(req) {
   const ip = String(req.headers["x-forwarded-for"] || req.socket?.remoteAddress || "unknown").split(",")[0].trim();
@@ -83,7 +98,11 @@ async function authorizeEmployeeSession(req, res, next) {
   try {
     const tokenSession = req.firebaseUser.employeeSessionId;
     const sessionId = tokenSession || req.header("X-AEIS-Session");
-    if (!sessionId) return res.status(403).json({ success:false, message:"Register this device session before accessing employee data." });
+    // Standard Firebase-authenticated portal users predate AEIS device sessions.
+    // Continue to authorize those requests from their active server-side employee
+    // record below; when a request is explicitly bound to an AEIS session, enforce
+    // that session so revocation immediately blocks QR-authenticated tokens.
+    if (!sessionId) return next();
     const snap = await firestore.collection("employeeSessions").doc(String(sessionId)).get();
     if (!snap.exists || snap.data().uid !== req.firebaseUser.uid || snap.data().status !== "active") return res.status(403).json({ success:false, message:"This employee device session has been revoked." });
     req.employeeSessionId = String(sessionId);
@@ -93,14 +112,10 @@ async function authorizeEmployeeSession(req, res, next) {
 
 async function authorizeEmployeeManager(req, res, next) {
   try {
-    const uid = req.firebaseUser.uid;
-    const adminSnapshot = await firestore.collection("admins").where("firebaseUid", "==", uid).limit(1).get();
-    const admin = adminSnapshot.docs.find((item) => item.data().active !== false && item.data().isActive !== false);
-    if (admin) { req.employeeManager = { admin: true }; return next(); }
-    const employeeSnapshot = await firestore.collection("employees").where("firebaseUid", "==", uid).limit(1).get();
-    const employee = employeeSnapshot.docs[0];
-    if (!employee || !employeeHasPermission(employee.data(), "employee.write")) return res.status(403).json({ success: false, message: "Employee management permission required." });
-    req.employeeManager = { admin: false, employeeId: employee.id };
+    const principal = await resolvePrincipal(req.firebaseUser.uid);
+    if (!["ADMIN", "HR"].includes(principal.role)) return res.status(403).json({ success: false, message: "Employee management permission required." });
+    req.principal = principal;
+    req.employeeManager = { admin: principal.role === "ADMIN", employeeId: principal.recordId };
     return next();
   } catch (error) {
     console.error("Employee authorization failed:", error);
@@ -108,14 +123,51 @@ async function authorizeEmployeeManager(req, res, next) {
   }
 }
 
+function requireAdminQr(req, res, next) {
+  if (req.employeeManager?.admin) return next();
+  return res.status(403).json({ success: false, message: "Only Admin can manage employee login QR credentials." });
+}
+
+async function syncEmployeeAccountAccess(uid, active) {
+  const userRef = firestore.collection("users").doc(uid);
+  const userDoc = await userRef.get();
+  if (!active) {
+    await userRef.set({ role: "inactive", isLinked: false, accountActive: false, updatedAt: new Date().toISOString() }, { merge: true });
+    const currentClaims = (await auth.getUser(uid)).customClaims || {};
+    await auth.setCustomUserClaims(uid, { ...currentClaims, role: "inactive", aeisRole: "inactive", aeisLinked: false, employeeLogin: false });
+    await auth.updateUser(uid, { disabled: true });
+    await auth.revokeRefreshTokens(uid);
+    return;
+  }
+  const principal = await resolvePrincipal(uid);
+  if (principal.role === "PENDING" || principal.role === "CUSTOMER") throw new Error("Could not resolve an active employee role after reactivation.");
+  const role = principal.role.toLowerCase();
+  const entityId = principal.data?.employeeId || principal.data?.staffId || principal.data?.adminId || principal.recordId;
+  const currentClaims = (await auth.getUser(uid)).customClaims || {};
+  await auth.updateUser(uid, { disabled: false });
+  await auth.setCustomUserClaims(uid, { ...currentClaims, role, aeisRole: role, aeisEntityId: entityId || "", aeisLinked: true, employeeLogin: true });
+  await userRef.set({ uid, role, entityId: entityId || null, isLinked: true, accountActive: true, updatedAt: new Date().toISOString(), ...(userDoc.exists ? {} : { createdAt: new Date().toISOString() }) }, { merge: true });
+  await auth.revokeRefreshTokens(uid);
+}
+
 function cleanProfile(body, allowPermissions) {
   const profile = {};
   for (const field of profileFields) profile[field] = typeof body?.[field] === "string" ? body[field].trim() : "";
+  // Older profile clients still send designation. Keep it readable, while
+  // treating jobRole as the current canonical field.
+  profile.jobRole = profile.jobRole || profile.designation;
+  profile.designation = profile.designation || profile.jobRole;
   if (!profile.cardExpiresAt) profile.cardExpiresAt = null;
   if (profile.fullName.length < 2 || profile.fullName.length > 120) throw new Error("Enter a valid employee name.");
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(profile.officialEmail)) throw new Error("Enter a valid official email address.");
-  if (!profile.designation || !profile.department || !/^\d{4}-\d{2}-\d{2}$/.test(profile.joiningDate)) throw new Error("Designation, department, and joining date are required.");
+  if (!profile.jobRole || !profile.department || !/^\d{4}-\d{2}-\d{2}$/.test(profile.joiningDate)) throw new Error("Job role, department, and joining date are required.");
   if (!statusValues.has(profile.status)) throw new Error("Invalid employee status.");
+  if (allowPermissions && body?.role !== undefined) {
+    const role = String(body.role).trim().toUpperCase().replace(/[ -]+/g, "_");
+    const normalizedRole = role === "NORMAL_STAFF" ? "STAFF" : role;
+    if (!employeeRoles.has(normalizedRole)) throw new Error("Employee role must be HR, Finance, Marketing, Tech, Operations, or Normal Staff. Admin access is managed separately.");
+    profile.role = normalizedRole;
+  }
   if (profile.cardExpiresAt && (!/^\d{4}-\d{2}-\d{2}$/.test(profile.cardExpiresAt) || Number.isNaN(Date.parse(`${profile.cardExpiresAt}T00:00:00.000Z`)) || new Date(`${profile.cardExpiresAt}T00:00:00.000Z`).toISOString().slice(0, 10) !== profile.cardExpiresAt)) throw new Error("Enter a valid card expiration date or leave it blank.");
   if (profile.photoUrl.length > 2048 || (profile.photoUrl && !/^https:\/\//i.test(profile.photoUrl)) || profile.phone.length > 40 || profile.managerEmployeeId.length > 32) throw new Error("Use an HTTPS photo URL and keep employee fields within their length limits.");
   if (allowPermissions && Array.isArray(body.permissions)) {
@@ -174,10 +226,11 @@ router.post("/scan/login", async (req, res) => {
     }
     if (account.disabled) return res.status(403).json({ success: false, message: "This employee account is disabled. Contact an administrator." });
     if (account.multiFactor?.enrolledFactors?.length) return res.status(403).json({ success: false, message: "Authenticator MFA is enabled on this account. Sign in with Firebase first factor and complete the authenticator challenge." });
-    const role = isStaffCredential ? "staff" : await trustedPortalRole(account.uid);
+    const role = (await resolvePrincipal(account.uid)).role.toLowerCase();
+    const businessEmployeeId = employee.employeeId || employee.staffId || accountId;
     const sessionId = randomUUID();
     const now = Timestamp.now();
-    const customToken = await auth.createCustomToken(account.uid, { employeeSessionId: sessionId, aeisRole: role, employeeLogin: true });
+    const customToken = await auth.createCustomToken(account.uid, { employeeSessionId: sessionId, aeisRole: role, aeisEntityId: businessEmployeeId, aeisLinked: true, employeeLogin: true });
     const sessionRef = firestore.collection("employeeSessions").doc(sessionId);
     const loginLogRef = firestore.collection("employeeLoginLogs").doc();
     await firestore.runTransaction(async transaction => {
@@ -185,12 +238,11 @@ router.post("/scan/login", async (req, res) => {
       const currentEmployee = await transaction.get(targetRef);
       const activeNow = isStaffCredential ? isActiveStaffRecord(currentEmployee.data()) : currentEmployee.data()?.status === "active";
       if (!currentCredential.exists || currentCredential.data().tokenHash !== hash || !isUnexpiredEmployeeLoginCredential(currentCredential.data()) || !currentEmployee.exists || !activeNow || currentEmployee.data().firebaseUid !== account.uid) throw new Error("This employee login QR was revoked or expired. Scan the current QR again.");
-      const accountId = isStaffCredential ? employee.staffId : employee.employeeId;
-      transaction.create(sessionRef, { sessionId, uid: account.uid, employeeId: isStaffCredential ? null : accountId, staffId: isStaffCredential ? accountId : null, role, deviceLabel: "Employee QR login", userAgent: String(req.get("user-agent") || "Unknown browser").slice(0, 300), createdAt: now, lastSeenAt: now, status: "active", source: "employee_login_qr" });
-      transaction.create(loginLogRef, { employeeId: isStaffCredential ? null : accountId, staffId: isStaffCredential ? accountId : null, uid: account.uid, action: isStaffCredential ? "staff_qr_login" : "employee_qr_login", sessionId, credentialVersion: Number(credentialRecord.version || 1), userAgent: String(req.get("user-agent") || "Unknown browser").slice(0, 300), createdAt: now });
+      const staffId = isStaffCredential ? employee.staffId : null;
+      transaction.create(sessionRef, { sessionId, uid: account.uid, employeeId: businessEmployeeId, staffId, role, deviceLabel: "Employee QR login", userAgent: String(req.get("user-agent") || "Unknown browser").slice(0, 300), createdAt: now, lastSeenAt: now, status: "active", source: "employee_login_qr" });
+      transaction.create(loginLogRef, { employeeId: businessEmployeeId, staffId, uid: account.uid, action: isStaffCredential ? "staff_qr_login" : "employee_qr_login", sessionId, credentialVersion: Number(credentialRecord.version || 1), userAgent: String(req.get("user-agent") || "Unknown browser").slice(0, 300), createdAt: now });
     });
-    const accountId = isStaffCredential ? employee.staffId : employee.employeeId;
-    return res.json({ success: true, customToken, role, sessionId, employee: { employeeId: accountId, fullName: employee.fullName || employee.name || employee.referenceName || accountId } });
+    return res.json({ success: true, customToken, role, sessionId, employee: { employeeId: businessEmployeeId, fullName: employee.fullName || employee.name || employee.referenceName || businessEmployeeId } });
   } catch (error) {
     console.error("Employee QR login failed:", error);
     return res.status(503).json({ success: false, message: "Could not complete employee QR sign-in. Try again or contact an administrator." });
@@ -223,7 +275,7 @@ router.post("/scan/verify", authorizeEmployeeSession, async (req, res) => {
       });
     }
     await firestore.collection("employeeLoginLogs").add({ employeeId: employee.employeeId, uid: token.uid, action: "card_scan_verified", cardVersion: Number(employee.cardVersion || 1), userAgent: String(req.get("user-agent") || "").slice(0, 300), createdAt: new Date() });
-    return res.json({ success: true, employee: { employeeId: employee.employeeId, fullName: employee.fullName, designation: employee.designation, department: employee.department } });
+    return res.json({ success: true, employee: { employeeId: employee.employeeId, fullName: employee.fullName, jobRole: employee.jobRole || employee.designation, designation: employee.designation || employee.jobRole, department: employee.department } });
   } catch (error) { return res.status(403).json({ success: false, message: error.message || "Unable to verify this card." }); }
 });
 
@@ -238,7 +290,191 @@ router.get("/me", authorizeEmployeeSession, async (req, res) => {
 
 router.use(authorizeEmployeeSession, authorizeEmployeeManager);
 
-router.post("/:employeeId/login-credential", async (req, res) => {
+router.get("/:employeeId/login-credential", requireAdminQr, async (req, res, next) => {
+  if (req.params.employeeId === "staff") return next();
+  try {
+    const [employee, credential] = await Promise.all([
+      firestore.collection("employees").doc(req.params.employeeId).get(),
+      firestore.collection("employeeLoginCredentials").doc(req.params.employeeId).get(),
+    ]);
+    if (!employee.exists) return res.status(404).json({ success: false, message: "Employee record not found." });
+    const record = credential.data();
+    return res.json({ success: true, issued: Boolean(record?.tokenHash), active: employee.data().status === "active" && isUnexpiredEmployeeLoginCredential(record), expiresAt: record?.expiresAt?.toDate?.().toISOString() || null, version: Number(record?.version || 0) });
+  } catch (error) { console.error(error); return res.status(500).json({ success: false, message: "Unable to load employee QR status." }); }
+});
+
+router.get("/staff", async (req, res) => {
+  try {
+    const [staffSnapshot, employeesSnapshot] = await Promise.all([
+      // Read unfiltered collections: Firestore orderBy omits legacy documents
+      // that do not contain the ordered field. Sort after schema normalization.
+      firestore.collection("staff").get(),
+      firestore.collection("employees").get(),
+    ]);
+    const records = staffSnapshot.docs.map((item) => ({ id: item.id, data: item.data(), sourceType: "staff" }));
+    records.push(...employeesSnapshot.docs.map((item) => ({ id: item.id, data: item.data(), sourceType: "employees" })));
+    const staff = normalizeStaffRecords(records);
+    return res.json({ success: true, staff });
+  } catch (error) {
+    console.error("Staff list load failed:", error);
+    return res.status(500).json({ success: false, message: "Unable to load staff records." });
+  }
+});
+
+router.post("/staff", async (req, res) => {
+  try {
+    const { errors, values } = validateStaffInput(req.body);
+    if (Object.keys(errors).length) return res.status(400).json({ success: false, message: Object.values(errors)[0], fieldErrors: errors });
+    const { name, email, phone, department, employeeRole, joiningDate, referenceName, active } = values;
+    const status = active ? "active" : "inactive";
+    const now = new Date();
+    const year = now.getUTCFullYear();
+    const staffDoc = firestore.collection("staff").doc();
+    const created = await firestore.runTransaction(async (transaction) => {
+      const employeeId = await allocateEmployeeId(transaction, firestore, year, now);
+      const staffId = employeeId;
+      const record = {
+        employeeId, staffId, firebaseUid: null, name, email, phone,
+        department, joiningDate, referenceName,
+        active: status === "active", status, role: req.principal.role === "ADMIN" ? employeeRole : "STAFF", profileCompleted: false, googleLinked: false,
+        createdAt: now, updatedAt: now, createdBy: req.firebaseUser.uid,
+      };
+      transaction.create(staffDoc, record);
+      return { ...record, id: staffDoc.id };
+    });
+    try {
+      await firestore.collection("activityLogs").add({ actorUid: req.firebaseUser.uid, actorRole: req.principal.role.toLowerCase(), action: "employee_created", targetId: created.staffId, targetCollection: "staff", metadata: { role: created.role }, createdAt: now });
+    } catch (error) {
+      console.error("Unable to write staff creation activity log:", error);
+    }
+    await writeAudit(req.firebaseUser.uid, req.principal.role, "employee_created", created.employeeId, "staff", { role: created.role, staffId: created.staffId });
+    return res.status(201).json({ success: true, staff: created });
+  } catch (error) {
+    console.error("Staff creation failed:", error);
+    return res.status(500).json({ success: false, message: "Unable to create staff." });
+  }
+});
+
+router.patch("/staff/:staffDocId", async (req, res) => {
+const allowed = ["name", "email", "phone", "active", "department"];
+  const changes = {};
+  for (const key of allowed) {
+    if (req.body?.[key] !== undefined) changes[key] = req.body[key];
+  }
+  if (!Object.keys(changes).length || (changes.active !== undefined && typeof changes.active !== "boolean")) return res.status(400).json({ success: false, message: "No valid staff changes were provided." });
+  try {
+    const sourceType = req.body?.sourceType === "employees" ? "employees" : "staff";
+    const ref = firestore.collection(sourceType).doc(req.params.staffDocId);
+    const snapshot = await ref.get();
+    if (!snapshot.exists) return res.status(404).json({ success: false, message: "Staff record not found." });
+    const staff = snapshot.data();
+    const wasActive = sourceType === "employees" ? staff.status === "active" : staff.active !== false && String(staff.status || "active").toLowerCase() === "active";
+    const persistedChanges = sourceType === "employees" ? {
+      ...(changes.name !== undefined ? { fullName: changes.name } : {}),
+      ...(changes.email !== undefined ? { officialEmail: changes.email } : {}),
+      ...(changes.phone !== undefined ? { phone: changes.phone } : {}),
+      ...(changes.department !== undefined ? { department: changes.department } : {}),
+      ...(changes.active !== undefined ? { status: changes.active ? "active" : "inactive" } : {}),
+      updatedAt: new Date().toISOString(),
+    } : { ...changes, updatedAt: new Date() };
+    await ref.update(persistedChanges);
+    if (changes.active === false && wasActive) {
+      const credentialRef = firestore.collection("employeeLoginCredentials").doc(sourceType === "employees" ? req.params.staffDocId : `staff_${req.params.staffDocId}`);
+      await firestore.runTransaction(async (transaction) => {
+        const credential = await transaction.get(credentialRef);
+        if (!credential.exists || !credential.data().tokenHash) return;
+        transaction.update(credentialRef, { tokenHash: null, revokedAt: new Date(), revokedBy: req.firebaseUser.uid, revokeReason: "employee_deactivated" });
+        transaction.create(firestore.collection("employeeLoginLogs").doc(), { employeeId: staff.employeeId || staff.staffId, action: "employee_qr_credential_revoked", credentialVersion: Number(credential.data().version || 1), actorUid: req.firebaseUser.uid, createdAt: new Date() });
+      });
+    }
+    if (typeof changes.active === "boolean" && changes.active !== wasActive && staff.firebaseUid) {
+      await syncEmployeeAccountAccess(staff.firebaseUid, changes.active);
+      if (!changes.active) {
+        const sessions = await firestore.collection("employeeSessions").where("uid", "==", staff.firebaseUid).get();
+        for (let offset = 0; offset < sessions.docs.length; offset += 400) {
+          const batch = firestore.batch();
+          sessions.docs.slice(offset, offset + 400).filter((item) => item.data().status === "active").forEach((item) => batch.update(item.ref, { status: "revoked", revokedAt: new Date(), revokeReason: "employee_deactivated" }));
+          await batch.commit();
+        }
+      }
+    }
+    await firestore.collection("activityLogs").add({ actorUid: req.firebaseUser.uid, actorRole: req.principal.role.toLowerCase(), action: changes.active === false ? "employee_deactivated" : "employee_edited", targetId: staff.staffId || staff.employeeId, targetCollection: sourceType, metadata: Object.keys(changes), createdAt: new Date() });
+    await writeAudit(req.firebaseUser.uid, req.principal.role, changes.active === false ? "employee_deactivated" : "employee_edited", staff.employeeId || staff.staffId, sourceType, Object.keys(changes));
+    return res.json({ success: true });
+  } catch (error) {
+    console.error("Staff update failed:", error);
+    return res.status(500).json({ success: false, message: "Unable to update the staff record." });
+  }
+});
+
+router.post("/staff/:staffDocId/role", requireAdminQr, async (req, res) => {
+  const rawRole = String(req.body?.role || "").trim().toUpperCase().replace(/[ -]+/g, "_");
+  const role = rawRole === "NORMAL_STAFF" ? "STAFF" : rawRole;
+  if (!employeeRoles.has(role)) return res.status(400).json({ success: false, message: "Choose HR, Finance, Marketing, Tech, Operations, or Normal Staff." });
+  try {
+    const sourceType = req.body?.sourceType === "employees" ? "employees" : "staff";
+    const staffRef = firestore.collection(sourceType).doc(req.params.staffDocId);
+    const staffSnap = await staffRef.get();
+    if (!staffSnap.exists) return res.status(404).json({ success: false, message: "Staff record not found." });
+    const staff = staffSnap.data();
+    if (staff.firebaseUid) {
+      const userRef = firestore.collection("users").doc(staff.firebaseUid);
+      // Invalidate the old role while its source record and token claims are
+      // being synchronized. A partial failure therefore denies access safely.
+      await userRef.set({ role: "inactive", isLinked: false, accountActive: false, updatedAt: new Date() }, { merge: true });
+      await staffRef.update({ role, updatedAt: new Date() });
+      await userRef.set({ role: role.toLowerCase(), entityId: staff.employeeId || staff.staffId, isLinked: true, accountActive: true, updatedAt: new Date() }, { merge: true });
+      const authUser = await auth.getUser(staff.firebaseUid);
+      await auth.setCustomUserClaims(staff.firebaseUid, { ...(authUser.customClaims || {}), role: role.toLowerCase(), aeisRole: role.toLowerCase(), aeisEntityId: staff.employeeId || staff.staffId || "", aeisLinked: true, employeeLogin: true });
+      await auth.revokeRefreshTokens(staff.firebaseUid);
+      const sessions = await firestore.collection("employeeSessions").where("uid", "==", staff.firebaseUid).get();
+      const batch = firestore.batch();
+      sessions.docs.filter((item) => item.data().status === "active").forEach((item) => batch.update(item.ref, { status: "revoked", revokedAt: new Date(), revokeReason: "role_changed" }));
+      if (sessions.size) await batch.commit();
+    }
+    else await staffRef.update({ role, updatedAt: new Date() });
+    await firestore.collection("activityLogs").add({ actorUid: req.firebaseUser.uid, actorRole: "admin", action: "employee_role_assigned", targetId: staff.staffId || staff.employeeId, targetCollection: sourceType, metadata: { role }, createdAt: new Date() });
+    await writeAudit(req.firebaseUser.uid, "ADMIN", "employee_role_assigned", staff.employeeId || staff.staffId, sourceType, { role });
+    return res.json({ success: true, role });
+  } catch (error) {
+    console.error("Staff role update failed:", error);
+    return res.status(500).json({ success: false, message: "Unable to update employee role." });
+  }
+});
+
+router.delete("/staff/:staffDocId", requireAdminQr, async (req, res) => {
+  const sourceType = req.body?.sourceType === "employees" ? "employees" : "staff";
+  const ref = firestore.collection(sourceType).doc(req.params.staffDocId);
+  try {
+    const snapshot = await ref.get();
+    if (!snapshot.exists) return res.status(404).json({ success: false, message: "Employee record not found." });
+    const employee = snapshot.data();
+    const employeeId = employee.employeeId || employee.staffId || ref.id;
+    if (employee.firebaseUid) {
+      await syncEmployeeAccountAccess(employee.firebaseUid, false);
+      const sessions = await firestore.collection("employeeSessions").where("uid", "==", employee.firebaseUid).get();
+      for (let offset = 0; offset < sessions.docs.length; offset += 400) {
+        const batch = firestore.batch();
+        sessions.docs.slice(offset, offset + 400).filter((item) => item.data().status === "active").forEach((item) => batch.update(item.ref, { status: "revoked", revokedAt: Timestamp.now(), revokeReason: "employee_record_deleted" }));
+        await batch.commit();
+      }
+    }
+    const credentialId = sourceType === "employees" ? req.params.staffDocId : `staff_${req.params.staffDocId}`;
+    const credentialRef = firestore.collection("employeeLoginCredentials").doc(credentialId);
+    const credential = await credentialRef.get();
+    if (credential.exists && credential.data()?.tokenHash) {
+      await credentialRef.update({ tokenHash: null, revokedAt: Timestamp.now(), revokedBy: req.firebaseUser.uid, revokeReason: "employee_record_deleted" });
+    }
+    await ref.delete();
+    await writeAudit(req.firebaseUser.uid, "ADMIN", "employee_permanently_deleted", employeeId, sourceType, { uid: employee.firebaseUid || null, qrRevoked: Boolean(credential.exists) });
+    return res.json({ success: true });
+  } catch (error) {
+    console.error("Employee record deletion failed:", error);
+    return res.status(500).json({ success: false, message: "Unable to delete the employee record." });
+  }
+});
+
+router.post("/:employeeId/login-credential", requireAdminQr, async (req, res) => {
   try {
     const employeeRef = firestore.collection("employees").doc(req.params.employeeId);
     const employeeSnapshot = await employeeRef.get();
@@ -259,11 +495,12 @@ router.post("/:employeeId/login-credential", async (req, res) => {
       transaction.create(issuanceLogRef, { employeeId: req.params.employeeId, action: "employee_qr_credential_issued", credentialVersion: nextVersion, actorUid: req.firebaseUser.uid, createdAt: now });
       return nextVersion;
     });
+    await writeAudit(req.firebaseUser.uid, "ADMIN", "employee_qr_generated", req.params.employeeId, "employees", { version, expiresAt: new Date(expiresAt).toISOString() });
     return res.json({ success: true, credential: token, expiresAt: new Date(expiresAt).toISOString(), version });
   } catch (error) { console.error(error); return res.status(500).json({ success: false, message: "Unable to issue employee QR credential." }); }
 });
 
-router.post("/:employeeId/login-credential/revoke", async (req, res) => {
+router.post("/:employeeId/login-credential/revoke", requireAdminQr, async (req, res) => {
   try {
     const ref = firestore.collection("employeeLoginCredentials").doc(req.params.employeeId);
     const snapshot = await ref.get();
@@ -276,11 +513,12 @@ router.post("/:employeeId/login-credential/revoke", async (req, res) => {
       transaction.update(ref, { tokenHash: null, revokedAt: now, revokedBy: req.firebaseUser.uid });
       transaction.create(revokeLogRef, { employeeId: req.params.employeeId, action: "employee_qr_credential_revoked", credentialVersion: Number(current.data().version || 1), actorUid: req.firebaseUser.uid, createdAt: now });
     });
+    await writeAudit(req.firebaseUser.uid, "ADMIN", "employee_qr_revoked", req.params.employeeId, "employees");
     return res.json({ success: true });
   } catch (error) { console.error(error); return res.status(500).json({ success: false, message: "Unable to revoke employee QR credential." }); }
 });
 
-router.get("/staff/:staffDocId/login-credential", async (req, res) => {
+router.get("/staff/:staffDocId/login-credential", requireAdminQr, async (req, res) => {
   try {
     const credentialRef = firestore.collection("employeeLoginCredentials").doc(`staff_${req.params.staffDocId}`);
     const [staffSnapshot, credentialSnapshot] = await Promise.all([
@@ -293,7 +531,7 @@ router.get("/staff/:staffDocId/login-credential", async (req, res) => {
   } catch (error) { console.error(error); return res.status(500).json({ success: false, message: "Unable to load Staff QR status." }); }
 });
 
-router.post("/staff/:staffDocId/login-credential", async (req, res) => {
+router.post("/staff/:staffDocId/login-credential", requireAdminQr, async (req, res) => {
   try {
     const staffRef = firestore.collection("staff").doc(req.params.staffDocId);
     const staffSnapshot = await staffRef.get();
@@ -314,11 +552,12 @@ router.post("/staff/:staffDocId/login-credential", async (req, res) => {
       transaction.create(issueLogRef, { staffId: currentStaff.data().staffId, action: currentCredential.data()?.tokenHash ? "staff_qr_credential_regenerated" : "staff_qr_credential_issued", credentialVersion: nextVersion, actorUid: req.firebaseUser.uid, createdAt: now });
       return nextVersion;
     });
+    await writeAudit(req.firebaseUser.uid, "ADMIN", "staff_qr_generated", staffSnapshot.data().employeeId || staffSnapshot.data().staffId, "staff", { version, expiresAt: new Date(requestedExpiry).toISOString() });
     return res.json({ success: true, credential: token, expiresAt: new Date(requestedExpiry).toISOString(), version });
   } catch (error) { console.error(error); return res.status(400).json({ success: false, message: error.message || "Unable to issue Staff QR credential." }); }
 });
 
-router.post("/staff/:staffDocId/login-credential/revoke", async (req, res) => {
+router.post("/staff/:staffDocId/login-credential/revoke", requireAdminQr, async (req, res) => {
   try {
     const ref = firestore.collection("employeeLoginCredentials").doc(`staff_${req.params.staffDocId}`);
     const current = await ref.get();
@@ -331,32 +570,33 @@ router.post("/staff/:staffDocId/login-credential/revoke", async (req, res) => {
       transaction.update(ref, { tokenHash: null, revokedAt: now, revokedBy: req.firebaseUser.uid });
       transaction.create(logRef, { staffId: record.data().staffId, action: "staff_qr_credential_revoked", credentialVersion: Number(record.data().version || 1), actorUid: req.firebaseUser.uid, createdAt: now });
     });
+    await writeAudit(req.firebaseUser.uid, "ADMIN", "staff_qr_revoked", current.data().employeeId || current.data().staffId, "staff");
     return res.json({ success: true });
   } catch (error) { console.error(error); return res.status(500).json({ success: false, message: error.message || "Unable to revoke Staff QR credential." }); }
 });
 
 router.get("/", async (req, res) => {
   try {
-    const snapshot = await firestore.collection("employees").orderBy("employeeId").get();
-    return res.json({ success: true, employees: snapshot.docs.map((item) => ({ id: item.id, ...item.data() })) });
+    const snapshot = await firestore.collection("employees").get();
+    const employees = snapshot.docs.map((item) => ({ id: item.id, ...item.data(), employeeId: item.data().employeeId || item.id }));
+    employees.sort((a, b) => String(a.employeeId).localeCompare(String(b.employeeId)));
+    return res.json({ success: true, employees });
   } catch (error) { console.error(error); return res.status(500).json({ success: false, message: "Unable to load employees." }); }
 });
 
 router.post("/", async (req, res) => {
   try {
     const profile = cleanProfile(req.body, req.employeeManager.admin);
-    const counterRef = firestore.collection("identityCounters").doc("employee");
-    const now = new Date().toISOString();
+    const now = new Date();
+    const year = now.getUTCFullYear();
     const employee = await firestore.runTransaction(async (transaction) => {
-      const counter = await transaction.get(counterRef);
-      let next = Math.max(1, Number(counter.data()?.next) || 1);
-      let employeeId; let employeeRef; let existing;
-      do { employeeId = `AS-EMP-${String(next).padStart(4, "0")}`; employeeRef = firestore.collection("employees").doc(employeeId); existing = await transaction.get(employeeRef); if (existing.exists) next += 1; } while (existing.exists);
-      const record = { ...profile, permissions: profile.permissions || ["employee.read"], employeeId, firebaseUid: null, cardReference: randomUUID(), cardVersion: 1, createdAt: now, updatedAt: now };
-      transaction.set(counterRef, { next: next + 1, updatedAt: now });
+      const employeeId = await allocateEmployeeId(transaction, firestore, year, now);
+      const employeeRef = firestore.collection("employees").doc(employeeId);
+      const record = { ...profile, role: profile.role || "STAFF", permissions: profile.permissions || ["employee.read"], employeeId, firebaseUid: null, cardReference: randomUUID(), cardVersion: 1, createdAt: now.toISOString(), updatedAt: now.toISOString() };
       transaction.create(employeeRef, record);
       return { id: employeeId, ...record };
     });
+    await writeAudit(req.firebaseUser.uid, req.principal.role, "employee_created", employee.employeeId, "employees", { role: employee.role });
     return res.status(201).json({ success: true, employee });
   } catch (error) { return res.status(400).json({ success: false, message: error.message || "Unable to create employee." }); }
 });
@@ -369,10 +609,10 @@ router.patch("/:employeeId", async (req, res) => {
     const profile = cleanProfile(req.body, req.employeeManager.admin);
     if (!req.employeeManager.admin) delete profile.permissions;
     await ref.update({ ...profile, updatedAt: new Date().toISOString() });
-    if (profile.status === "terminated" && snapshot.data().firebaseUid) {
-      await auth.updateUser(snapshot.data().firebaseUid, { disabled: true });
-      await auth.revokeRefreshTokens(snapshot.data().firebaseUid);
+    if (profile.status !== snapshot.data().status && snapshot.data().firebaseUid) {
+      await syncEmployeeAccountAccess(snapshot.data().firebaseUid, profile.status === "active");
     }
+    await writeAudit(req.firebaseUser.uid, req.principal.role, profile.status === "inactive" || profile.status === "terminated" ? "employee_deactivated" : "employee_edited", req.params.employeeId, "employees", { role: profile.role || snapshot.data().role, status: profile.status });
     return res.json({ success: true });
   } catch (error) { return res.status(400).json({ success: false, message: error.message || "Unable to update employee." }); }
 });

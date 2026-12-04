@@ -4,6 +4,8 @@ import { createHash } from 'node:crypto';
 import { Timestamp } from 'firebase-admin/firestore';
 import { getAppCheck } from 'firebase-admin/app-check';
 import { auth, firestore } from '../firebaseAdmin.js';
+import { normalizeEmployeeRole } from '../../shared/aeisPermissions.js';
+import { resolvePrincipal } from '../utils/authorization.js';
 
 const router = express.Router();
 const digest=(value)=>createHash("sha256").update(String(value)).digest("hex");
@@ -13,6 +15,96 @@ async function allowPortalAttempt(req,portalId){const id=digest(`portal:${req.ip
 function normalizePortalId(id) {
   return (id || '').trim().toUpperCase();
 }
+
+router.post('/profile', async (req, res) => {
+  try {
+    const header = req.header('Authorization');
+    if (!header?.startsWith('Bearer ')) return res.status(401).json({ success: false, message: 'Authentication is required.' });
+    const token = await auth.verifyIdToken(header.slice(7), true);
+    let principal = await resolvePrincipal(token.uid);
+    if (principal.role === 'PENDING' && token.email && token.email_verified) {
+      const email = token.email.trim().toLowerCase();
+      const matches = [];
+      for (const collectionName of ['admins', 'employees', 'staff', 'customers']) {
+        const field = collectionName === 'employees' ? 'officialEmail' : 'email';
+        const snapshot = await firestore.collection(collectionName).where(field, '==', email).limit(2).get();
+        for (const record of snapshot.docs) {
+          const data = record.data();
+          const recordEmail = String(collectionName === 'employees' ? data.officialEmail : data.email || data.authEmail || '').trim().toLowerCase();
+          if (recordEmail === email && (!data.firebaseUid || data.firebaseUid === token.uid)) matches.push({ ref: record.ref, data });
+        }
+      }
+      if (matches.length === 1) {
+        await matches[0].ref.update({ firebaseUid: token.uid, updatedAt: new Date() });
+        principal = await resolvePrincipal(token.uid);
+      }
+    }
+    const profileRef = firestore.collection('users').doc(token.uid);
+    const existing = await profileRef.get();
+    const data = principal.data || {};
+    const createdAt = existing.data()?.createdAt?.toDate?.()?.toISOString?.() || existing.data()?.createdAt || new Date().toISOString();
+    const profile = {
+      uid: token.uid,
+      email: token.email || existing.data()?.email || null,
+      phone: token.phone_number || existing.data()?.phone || null,
+      displayName: token.name || existing.data()?.displayName || null,
+      photoURL: token.picture || existing.data()?.photoURL || null,
+      profilePhoto: existing.data()?.profilePhoto || null,
+      role: principal.role.toLowerCase(),
+      entityId: data.employeeId || data.staffId || data.adminId || data.customerId || null,
+      isLinked: principal.role !== 'PENDING',
+      accountActive: principal.role !== 'PENDING',
+      createdAt,
+      updatedAt: new Date().toISOString(),
+      lastLoginAt: new Date().toISOString(),
+    };
+    await profileRef.set(profile, { merge: true });
+    const userRecord = await auth.getUser(token.uid);
+    const nextClaims = { ...(userRecord.customClaims || {}), role: profile.role, aeisRole: profile.role, aeisEntityId: profile.entityId ?? null, aeisLinked: profile.isLinked };
+    nextClaims.employeeLogin = principal.role !== 'PENDING' && principal.role !== 'CUSTOMER';
+    await auth.setCustomUserClaims(token.uid, nextClaims);
+    return res.json({ success: true, profile });
+  } catch (error) {
+    console.error('Trusted profile sync failed:', error);
+    return res.status(401).json({ success: false, message: 'Could not verify the account role.' });
+  }
+});
+
+router.post('/link', async (req, res) => {
+  try {
+    const header = req.header('Authorization');
+    if (!header?.startsWith('Bearer ')) return res.status(401).json({ success: false, message: 'Sign in before linking a portal account.' });
+    const token = await auth.verifyIdToken(header.slice(7), true);
+    const portalId = String(req.body?.portalId || '').trim().toUpperCase();
+    const password = String(req.body?.password || '');
+    const collectionName = portalId.startsWith('ADM-') ? 'admins' : portalId.startsWith('STF-') ? 'staff' : portalId.startsWith('ASC-') ? 'customers' : null;
+    const idField = collectionName === 'admins' ? 'adminId' : collectionName === 'staff' ? 'staffId' : 'customerId';
+    if (!collectionName || !password) return res.status(400).json({ success: false, message: 'Enter a valid Portal ID and password.' });
+    const result = await firestore.collection(collectionName).where(idField, '==', portalId).limit(1).get();
+    if (result.empty) return res.status(404).json({ success: false, message: 'Portal account not found.' });
+    const record = result.docs[0];
+    const data = record.data();
+    if (data.active === false || data.isActive === false || String(data.status || 'active').toLowerCase() !== 'active') return res.status(403).json({ success: false, message: 'This portal account is inactive.' });
+    if (data.firebaseUid && data.firebaseUid !== token.uid) return res.status(409).json({ success: false, message: 'This portal account is linked to another user.' });
+    let passwordMatches = false;
+    if (typeof data.passwordHash === 'string' && data.passwordHash.startsWith('$2')) passwordMatches = await bcrypt.compare(password, data.passwordHash);
+    else passwordMatches = typeof data.password === 'string' && data.password === password;
+    if (!passwordMatches) return res.status(401).json({ success: false, message: 'Portal ID or password is incorrect.' });
+    await record.ref.update({ firebaseUid: token.uid, updatedAt: new Date() });
+    const principal = await resolvePrincipal(token.uid);
+    const role = principal.role.toLowerCase();
+    const profileRef = firestore.collection('users').doc(token.uid);
+    const oldProfile = await profileRef.get();
+    const profile = { uid: token.uid, email: token.email || data.email || null, phone: token.phone_number || data.phone || null, displayName: token.name || data.name || data.referenceName || null, photoURL: token.picture || data.photo || null, profilePhoto: oldProfile.data()?.profilePhoto || null, role, entityId: data.adminId || data.staffId || data.customerId || null, isLinked: true, accountActive: true, createdAt: oldProfile.data()?.createdAt || new Date().toISOString(), updatedAt: new Date().toISOString(), lastLoginAt: new Date().toISOString() };
+    await profileRef.set(profile, { merge: true });
+    const authRecord = await auth.getUser(token.uid);
+    await auth.setCustomUserClaims(token.uid, { ...(authRecord.customClaims || {}), role, aeisRole: role, aeisEntityId: profile.entityId ?? null, aeisLinked: true, ...(collectionName !== 'customers' ? { employeeLogin: true } : {}) });
+    return res.json({ success: true, profile });
+  } catch (error) {
+    console.error('Portal account linking failed:', error);
+    return res.status(500).json({ success: false, message: 'Could not link this portal account.' });
+  }
+});
 
 router.post('/login', async (req, res) => {
   try {
@@ -145,11 +237,32 @@ if (!valid) {
     console.log("✅ Password Verified");
 
 console.log("Firebase UID:", targetUid);
-    const customToken = await auth.createCustomToken(targetUid, { role: collectionName === 'admins' ? 'admin' : collectionName === 'staff' ? 'staff' : 'customer' });
+    const accountRole = collectionName === 'admins'
+      ? 'admin'
+      : collectionName === 'customers'
+        ? 'customer'
+        : (normalizeEmployeeRole(data.role) || 'STAFF').toLowerCase();
+    const employeeLogin = collectionName === 'admins' || collectionName === 'staff';
+    await firestore.collection('users').doc(targetUid).set({
+      uid: targetUid,
+      email: email || null,
+      phone: data.phone || null,
+      displayName: data.name || data.referenceName || null,
+      photoURL: data.photo || null,
+      profilePhoto: data.photo || null,
+      role: accountRole,
+      entityId: data.adminId || data.staffId || data.customerId || null,
+      isLinked: true,
+      accountActive: true,
+      updatedAt: new Date(),
+      lastLoginAt: new Date(),
+    }, { merge: true });
+    const entityId = data.adminId || data.staffId || data.customerId || null;
+    const customToken = await auth.createCustomToken(targetUid, { role: accountRole, aeisRole: accountRole, aeisEntityId: entityId || "", aeisLinked: true, ...(employeeLogin ? { employeeLogin: true } : {}) });
 
     return res.json({
       success: true,
-      role: collectionName === 'admins' ? 'admin' : collectionName === 'staff' ? 'staff' : 'customer',
+      role: accountRole,
       customToken,
       entityId: doc.id,
       redirect: '/portal'

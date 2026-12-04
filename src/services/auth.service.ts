@@ -9,7 +9,6 @@ import {
   reauthenticateWithCredential,
   EmailAuthProvider,
   signInWithPhoneNumber,
-  linkWithCredential,
   setPersistence,
   browserLocalPersistence,
   browserSessionPersistence,
@@ -17,42 +16,18 @@ import {
   type ConfirmationResult,
 } from "firebase/auth";
 
-import { doc, updateDoc } from "firebase/firestore";
-
 import {
   auth,
   googleProvider,
   getRecaptchaVerifier,
   clearRecaptchaVerifier,
-  db,
   appCheck,
 } from "@/firebase";
 import { getToken } from "firebase/app-check";
 
 import {
   upsertUserFromAuth,
-  getUserProfile,
-  linkUserToCustomer,
-  linkUserToStaff,
-  linkUserToAdmin,
 } from "@/services/user.service";
-
-import {
-  getCustomerByCustomerId,
-  verifyCustomerPassword,
-} from "@/services/customer.service";
-
-import {
-  getStaffByStaffId,
-  verifyStaffPassword,
-} from "@/services/staff.service";
-
-import {
-  getAdminByAdminId,
-  verifyAdminPassword,
-} from "@/services/admin.service";
-
-import { COLLECTIONS } from "@/utils/constants";
 
 // Portal login now handled server-side via /api/auth/login
 
@@ -66,45 +41,6 @@ export async function setAuthPersistence(rememberMe: boolean): Promise<void> {
     auth,
     rememberMe ? browserLocalPersistence : browserSessionPersistence
   );
-}
-
-const PORTAL_ID_PATTERNS = {
-  admin: /^ADM-\d{4}-\d{3}$/i,
-  staff: /^STF-\d{4}-\d{3}$/i,
-  customer: /^ASC-\d{4}-\d{3}$/i,
-} as const;
-
-function getPortalRoleFromId(loginId: string): "admin" | "staff" | "customer" | null {
-  const normalized = loginId.trim().toUpperCase();
-  if (PORTAL_ID_PATTERNS.admin.test(normalized)) return "admin";
-  if (PORTAL_ID_PATTERNS.staff.test(normalized)) return "staff";
-  if (PORTAL_ID_PATTERNS.customer.test(normalized)) return "customer";
-  return null;
-}
-
-function isPortalAccountActive(account: any): boolean {
-  const status = typeof account?.status === "string" ? account.status.toLowerCase() : undefined;
-  if (status) {
-    return status === "active";
-  }
-  if (typeof account?.isActive === "boolean") {
-    return account.isActive;
-  }
-  if (typeof account?.active === "boolean") {
-    return account.active;
-  }
-  return true;
-}
-
-async function linkPortalRecordToFirebase(
-  collectionName: string,
-  recordId: string,
-  uid: string
-): Promise<void> {
-  await updateDoc(doc(db, collectionName, recordId), {
-    firebaseUid: uid,
-    updatedAt: new Date().toISOString(),
-  });
 }
 
 export async function signInWithGoogle(
@@ -257,91 +193,17 @@ export async function linkPortalAccount(
   portalId: string,
   password: string
 ): Promise<UserProfile> {
-  const loginId = portalId.trim().toUpperCase();
-  const role = getPortalRoleFromId(loginId);
-
-  if (!role) {
-    throw new Error("Invalid Portal ID. Expected: ADM-2026-001, STF-2026-001 or ASC-2026-001.");
-  }
-
-  if (role === "admin") {
-    const admin = await getAdminByAdminId(loginId);
-    if (!admin) throw new Error("Admin not found.");
-    if (!isPortalAccountActive(admin)) throw new Error("Inactive account.");
-    if (admin.firebaseUid && admin.firebaseUid !== uid) {
-      throw new Error("This portal account is already linked to another user.");
-    }
-    const valid = await verifyAdminPassword(admin, password);
-    if (!valid) throw new Error("Incorrect password.");
-    const currentUser = auth.currentUser;
-    if (!currentUser) throw new Error("You must be signed in to link your account.");
-    try {
-      const credential = EmailAuthProvider.credential(admin.email, password);
-      await linkWithCredential(currentUser, credential);
-    } catch (err) {
-      const code = (err as { code?: string }).code;
-      if (code !== "auth/credential-already-in-use" && code !== "auth/email-already-in-use") {
-        // Linking optional — Firestore mapping is the source of truth for portal access
-      }
-    }
-    await linkPortalRecordToFirebase(COLLECTIONS.admins, admin.id, uid);
-    await linkUserToAdmin(uid, admin.adminId);
-    const profile = await getUserProfile(uid);
-    if (!profile) throw new Error("Failed to load user profile after linking.");
-    return profile;
-  }
-
-  if (role === "staff") {
-    const staff = await getStaffByStaffId(loginId);
-    if (!staff) throw new Error("Staff not found.");
-    if (!isPortalAccountActive(staff)) throw new Error("Inactive account.");
-    if (staff.firebaseUid && staff.firebaseUid !== uid) {
-      throw new Error("This portal account is already linked to another user.");
-    }
-    const valid = await verifyStaffPassword(staff, password);
-    if (!valid) throw new Error("Incorrect password.");
-    const currentUser = auth.currentUser;
-    if (!currentUser) throw new Error("You must be signed in to link your account.");
-    try {
-      const credential = EmailAuthProvider.credential(staff.email as string, password);
-      await linkWithCredential(currentUser, credential);
-    } catch (err) {
-      const code = (err as { code?: string }).code;
-      if (code !== "auth/credential-already-in-use" && code !== "auth/email-already-in-use") {
-        // Linking optional — Firestore mapping is the source of truth for portal access
-      }
-    }
-    await linkPortalRecordToFirebase(COLLECTIONS.staff, staff.id, uid);
-    await linkUserToStaff(uid, staff.staffId);
-    const profile = await getUserProfile(uid);
-    if (!profile) throw new Error("Failed to load user profile after linking.");
-    return profile;
-  }
-
-  const customer = await getCustomerByCustomerId(loginId);
-  if (!customer) throw new Error("Portal ID not found.");
-  if (!isPortalAccountActive(customer)) throw new Error("Inactive account.");
-  if (customer.firebaseUid && customer.firebaseUid !== uid) {
-    throw new Error("This portal account is already linked to another user.");
-  }
-  const valid = await verifyCustomerPassword(customer, password);
-  if (!valid) throw new Error("Incorrect password.");
   const currentUser = auth.currentUser;
-  if (!currentUser) throw new Error("You must be signed in to link your account.");
-  try {
-    const credential = EmailAuthProvider.credential(customer.authEmail, password);
-    await linkWithCredential(currentUser, credential);
-  } catch (err) {
-    const code = (err as { code?: string }).code;
-    if (code !== "auth/credential-already-in-use" && code !== "auth/email-already-in-use") {
-      // Linking optional — Firestore mapping is the source of truth for portal access
-    }
-  }
-  await linkPortalRecordToFirebase(COLLECTIONS.customers, customer.id, uid);
-  await linkUserToCustomer(uid, customer.customerId);
-  const profile = await getUserProfile(uid);
-  if (!profile) throw new Error("Failed to load user profile after linking.");
-  return profile;
+  if (!currentUser || currentUser.uid !== uid) throw new Error("Sign in before linking a portal account.");
+  const response = await fetch("/api/auth/link", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${await currentUser.getIdToken()}` },
+    body: JSON.stringify({ portalId, password }),
+  });
+  const result = await response.json();
+  if (!response.ok || !result.success || !result.profile) throw new Error(result.message || "Could not link this portal account.");
+  await currentUser.getIdToken(true);
+  return result.profile as UserProfile;
 }
 
 export async function sendForgotPasswordEmail(email: string): Promise<void> {

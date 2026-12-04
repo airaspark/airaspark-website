@@ -40,14 +40,14 @@ export interface AdminReceipt {
 }
 
 export async function getReceipts(
-  role: "admin" | "staff",
+  role: "admin" | "staff" | "finance",
   search = ""
 ): Promise<{
   receipts: AdminReceipt[];
   summary?: ReceiptSummary;
 }> {
   const endpoint =
-    role === "admin"
+    role === "admin" || role === "finance"
       ? "/api/admin/receipts"
       : "/api/admin/receipts/staff";
 

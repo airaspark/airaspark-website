@@ -2,7 +2,6 @@ import {
   Users,
   FolderKanban,
   Clock,
-  Receipt,
 } from "lucide-react";
 
 import { Link } from "react-router-dom";
@@ -26,14 +25,10 @@ export default function StaffDashboard() {
   const [stats, setStats] = useState({
     assignedCustomers: 0,
     activeProjects: 0,
-    pendingUploads: 0,
     dueMilestones: 0,
   });
 
   const [recentProjects, setRecentProjects] =
-    useState<any[]>([]);
-
-  const [recentPayments, setRecentPayments] =
     useState<any[]>([]);
 
   const [customers, setCustomers] =
@@ -46,8 +41,6 @@ export default function StaffDashboard() {
       setStats(data.stats);
 
       setRecentProjects(data.recentProjects);
-
-      setRecentPayments(data.recentPayments);
 
       setCustomers(data.customers);
 
@@ -84,11 +77,6 @@ export default function StaffDashboard() {
       label: "Active Projects",
       value: stats.activeProjects,
       icon: FolderKanban,
-    },
-    {
-      label: "Pending Uploads",
-      value: stats.pendingUploads,
-      icon: Receipt,
     },
     {
       label: "Due Milestones",
@@ -169,7 +157,7 @@ export default function StaffDashboard() {
 
         </h2>
 
-        <div className="grid gap-4 md:grid-cols-3 xl:grid-cols-6">
+        <div className="grid gap-4 md:grid-cols-3 xl:grid-cols-3">
 
           <Link
             to="/staff/customers"
@@ -185,19 +173,7 @@ export default function StaffDashboard() {
             Projects
           </Link>
 
-          <Link
-            to="/staff/payments"
-            className="rounded-xl bg-blue-600 px-5 py-4 text-center font-semibold text-white hover:bg-blue-700"
-          >
-            Payments
-          </Link>
 
-          <Link
-            to="/staff/receipts"
-            className="rounded-xl bg-blue-600 px-5 py-4 text-center font-semibold text-white hover:bg-blue-700"
-          >
-            Receipts
-          </Link>
 
           <Link
             to="/staff/daily-reports"
@@ -206,12 +182,6 @@ export default function StaffDashboard() {
             Daily Reports
           </Link>
 
-          <Link
-            to="/staff/invoices"
-            className="rounded-xl bg-blue-600 px-5 py-4 text-center font-semibold text-white hover:bg-blue-700"
-          >
-            Invoices
-          </Link>
 
         </div>
 
@@ -356,125 +326,6 @@ export default function StaffDashboard() {
 
       </div>
 
-            {/* Recent Payments */}
-
-      <div className="portal-card p-6">
-
-        <div className="mb-5 flex items-center justify-between">
-
-          <h2 className="text-xl font-bold">
-
-            Recent Payments
-
-          </h2>
-
-          <Link
-            to="/staff/payments"
-            className="text-sm font-semibold text-blue-500 hover:underline"
-          >
-            View All →
-          </Link>
-
-        </div>
-
-        {recentPayments.length === 0 ? (
-
-          <p className="text-[var(--portal-muted)]">
-
-            No payment history found.
-
-          </p>
-
-        ) : (
-
-          <div className="overflow-x-auto">
-
-            <table className="w-full">
-
-              <thead>
-
-                <tr className="border-b border-[var(--portal-border)]">
-
-                  <th className="py-3 text-left text-sm font-semibold">
-                    Customer
-                  </th>
-
-                  <th className="py-3 text-left text-sm font-semibold">
-                    Project
-                  </th>
-
-                  <th className="py-3 text-left text-sm font-semibold">
-                    Amount
-                  </th>
-
-                  <th className="py-3 text-left text-sm font-semibold">
-                    Method
-                  </th>
-
-                  <th className="py-3 text-left text-sm font-semibold">
-                    Status
-                  </th>
-
-                </tr>
-
-              </thead>
-
-              <tbody>
-
-                {recentPayments.map((payment: any) => (
-
-                  <tr
-                    key={payment.paymentId}
-                    className="border-b border-[var(--portal-border)] hover:bg-white/5"
-                  >
-
-                    <td className="py-4">
-
-                      {payment.customerName}
-
-                    </td>
-
-                    <td className="py-4">
-
-                      {payment.projectName}
-
-                    </td>
-
-                    <td className="py-4 font-semibold text-emerald-400">
-
-                      ₹{Number(payment.amount).toLocaleString("en-IN")}
-
-                    </td>
-
-                    <td className="py-4">
-
-                      {payment.paymentMethod ?? "-"}
-
-                    </td>
-
-                    <td className="py-4">
-
-                      <span className="rounded-full bg-emerald-500/10 px-3 py-1 text-xs font-semibold text-emerald-400">
-
-                        Paid
-
-                      </span>
-
-                    </td>
-
-                  </tr>
-
-                ))}
-
-              </tbody>
-
-            </table>
-
-          </div>
-
-        )}
-
-      </div>
 
     </div>
 

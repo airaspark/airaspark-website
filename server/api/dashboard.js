@@ -1,5 +1,6 @@
 import express from "express";
 import { auth, firestore } from "../firebaseAdmin.js";
+import { resolvePrincipal } from "../utils/authorization.js";
 
 const router = express.Router();
 
@@ -26,9 +27,7 @@ async function requireFirebaseUser(req, res, next) {
   }
 
   try {
-    req.firebaseUser = await auth.verifyIdToken(
-      header.substring("Bearer ".length)
-    );
+    req.firebaseUser = await auth.verifyIdToken(header.substring("Bearer ".length), true);
 
     next();
   } catch (error) {
@@ -43,35 +42,13 @@ async function requireFirebaseUser(req, res, next) {
 }
 
 async function getCustomerIdForUid(uid) {
-  const userDoc = await firestore
-    .collection("users")
-    .doc(uid)
-    .get();
-
-  if (
-    !userDoc.exists ||
-    userDoc.data()?.role !== "customer"
-  ) {
-    return null;
-  }
-
-  return userDoc.data().entityId;
+  const principal = await resolvePrincipal(uid);
+  return principal.role === "CUSTOMER" ? principal.data?.customerId || null : null;
 }
 
 async function getAdminIdForUid(uid) {
-  const userDoc = await firestore
-    .collection("users")
-    .doc(uid)
-    .get();
-
-  if (
-    !userDoc.exists ||
-    userDoc.data()?.role !== "admin"
-  ) {
-    return null;
-  }
-
-  return userDoc.data().entityId;
+  const principal = await resolvePrincipal(uid);
+  return principal.role === "ADMIN" ? principal.data?.adminId || principal.recordId : null;
 }
 
 function sumAmounts(items, field = "amount") {

@@ -1,5 +1,6 @@
 import express from "express";
 import { auth, firestore } from "../firebaseAdmin.js";
+import { resolvePrincipal } from "../utils/authorization.js";
 
 const router = express.Router();
 
@@ -38,28 +39,15 @@ async function requireFirebaseUser(req, res, next) {
 ========================================================== */
 async function requireAdmin(req, res, next) {
   try {
-    const adminDoc = await firestore
-      .collection("admins")
-      .doc(req.firebaseUser.uid)
-      .get();
-
-    if (!adminDoc.exists) {
+    const principal = await resolvePrincipal(req.firebaseUser.uid);
+    if (!["ADMIN", "FINANCE"].includes(principal.role)) {
       return res.status(403).json({
         success: false,
         message: "Administrator access required.",
       });
     }
 
-    const admin = adminDoc.data();
-
-    if (admin?.isActive === false) {
-      return res.status(403).json({
-        success: false,
-        message: "Administrator account is inactive.",
-      });
-    }
-
-    req.admin = admin;
+    req.admin = principal.data;
 
     next();
   } catch (error) {

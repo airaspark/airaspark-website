@@ -10,6 +10,16 @@ import {
   Receipt,
   Star,
   Contact,
+  CalendarDays,
+  FileStack,
+  ClipboardCheck,
+  MessageSquare,
+  Activity,
+  Megaphone,
+  UserRoundCog,
+  CalendarCheck,
+  ShieldCheck,
+  KeyRound,
 } from "lucide-react";
 
 import ProtectedRoute from "@/routes/ProtectedRoute";
@@ -49,13 +59,11 @@ import CustomerPayments from "@/pages/customer/Payments";
 import AdminPayments from "@/pages/admin/Payments";
 import Receipts from "@/pages/customer/Receipts";
 import AdminReceipts from "@/pages/admin/Receipts";
-import StaffPayments from "@/pages/staff/Payments";
-import StaffReceipts from "@/pages/staff/Receipts";
+import FinancePayments from "@/pages/finance/Payments";
+import ReceiptManager from "@/components/receipts/ReceiptManager";
 import CustomerInvoices from "@/pages/customer/Invoices";
-import StaffInvoices from "@/pages/staff/Invoices";
 import StaffCustomers from "@/pages/staff/Customers";
 import Reviews from "@/pages/admin/Reviews";
-import Employees from "@/pages/admin/Employees";
 import EmployeeScan from "@/pages/EmployeeScan";
 import EmployeeHome from "@/pages/employee/Home";
 import EmployeeQrScanner from "@/pages/EmployeeQrScanner";
@@ -63,6 +71,8 @@ import EmployeeApproval from "@/pages/EmployeeApproval";
 import EmployeeSessions from "@/pages/employee/Sessions";
 import EmployeeLoginHistory from "@/pages/employee/LoginHistory";
 import Authenticator from "@/pages/portal/Authenticator";
+import RoleDashboard from "@/pages/employee/RoleDashboard";
+import EmployeeWorkspace from "@/pages/employee/Workspace";
 
 const customerNav = [
   { label: "Dashboard", path: "/customer/dashboard", icon: LayoutDashboard },
@@ -75,31 +85,19 @@ const customerNav = [
 
 const staffNav = [
   { label: "Dashboard", path: "/staff/dashboard", icon: LayoutDashboard },
+  { label: "My Work", path: "/staff/workspace", icon: FileText },
   { label: "Customers", path: "/staff/customers", icon: FolderKanban },
   { label: "Projects", path: "/staff/projects", icon: FolderKanban },
-  {
-  label: "Payments",
-  path: "/staff/payments",
-  icon: CreditCard,
-},
-
-
- { label: "Receipts", path: "/staff/receipts", icon: Receipt },
   { label: "Daily Reports", path: "/staff/daily-reports", icon: FileText },
-  
-  
-  { label: "Invoices", path: "/staff/invoices", icon: FileText },
-  { label: "Employees", path: "/staff/employees", icon: Contact },
 ];
 
 const adminNav = [
   { label: "Dashboard", path: "/admin/dashboard", icon: LayoutDashboard },
+  { label: "Employee Workspace", path: "/admin/workspace", icon: FileText },
 
   { label: "Customers", path: "/admin/customers", icon: FolderKanban },
 
   { label: "Staff", path: "/admin/staff", icon: FolderKanban },
-
-  { label: "Employees", path: "/admin/employees", icon: Contact },
 
   {
     label: "Daily Reports",
@@ -124,6 +122,37 @@ const adminNav = [
   { label: "Activity Logs", path: "/admin/activity", icon: Milestone },
 
   { label: "Settings", path: "/admin/global-settings", icon: FileCheck },
+];
+
+const hrNav = [
+  { label: "Dashboard", path: "/hr/dashboard", icon: LayoutDashboard },
+  { label: "Staff Management", path: "/hr/staff", icon: Contact },
+  { label: "Attendance Management", path: "/hr/attendance", icon: CalendarDays },
+  { label: "Leave Management", path: "/hr/leave", icon: CalendarCheck },
+  { label: "Employee Documents", path: "/hr/documents", icon: FileStack },
+  { label: "Staff Tasks", path: "/hr/tasks", icon: ClipboardCheck },
+  { label: "Daily Work Reports", path: "/hr/reports", icon: FileText },
+  { label: "Staff Queries", path: "/hr/staff-queries", icon: MessageSquare },
+  { label: "Customer Queries", path: "/hr/customer-queries", icon: MessageSquare },
+  { label: "Performance Management", path: "/hr/performance", icon: UserRoundCog },
+  { label: "Announcements", path: "/hr/announcements", icon: Megaphone },
+  { label: "Employee Activity", path: "/hr/activity", icon: Activity },
+  { label: "My Work", path: "/hr/workspace", icon: FileText },
+  { label: "Profile", path: "/hr/profile", icon: Contact },
+  { label: "Settings", path: "/hr/settings", icon: FileCheck },
+  { label: "Authenticator", path: "/hr/authenticator", icon: ShieldCheck },
+  { label: "Change Password", path: "/hr/change-password", icon: KeyRound },
+];
+const financeNav = [
+  { label: "Dashboard", path: "/finance/dashboard", icon: LayoutDashboard },
+  { label: "My Work", path: "/finance/workspace", icon: FileText },
+  { label: "Payments", path: "/finance/payments", icon: CreditCard },
+  { label: "Invoices", path: "/finance/invoices", icon: FileText },
+  { label: "Receipts", path: "/finance/receipts", icon: Receipt },
+];
+const teamNav = (base: string) => [
+  { label: "Dashboard", path: `${base}/dashboard`, icon: LayoutDashboard },
+  { label: "My Work", path: `${base}/workspace`, icon: FileText },
 ];
 
 export default function AppRoutes() {
@@ -152,13 +181,60 @@ export default function AppRoutes() {
       <Route path="/employee/scan/:reference" element={<EmployeeScan />} />
       <Route path="/employee/scan-login" element={<EmployeeQrScanner />} />
       <Route path="/employee/approve/:challengeId" element={<EmployeeApproval />} />
-      <Route path="/employee/sessions" element={<EmployeeSessions />} />
-      <Route path="/employee/authenticator" element={<Authenticator />} />
-      <Route path="/employee/history" element={<EmployeeLoginHistory />} />
-      <Route path="/employee" element={<EmployeeHome />} />
+      <Route path="/employee/sessions" element={<ProtectedRoute allowedRoles={["admin", "staff", "employee", "hr", "finance", "marketing", "tech", "operations"]}><EmployeeSessions /></ProtectedRoute>} />
+      <Route path="/employee/authenticator" element={<ProtectedRoute allowedRoles={["admin", "staff", "employee", "hr", "finance", "marketing", "tech", "operations"]}><Authenticator /></ProtectedRoute>} />
+      <Route path="/employee/history" element={<ProtectedRoute allowedRoles={["admin", "staff", "employee", "hr", "finance", "marketing", "tech", "operations"]}><EmployeeLoginHistory /></ProtectedRoute>} />
+      <Route path="/employee/manage" element={<ProtectedRoute allowedRoles={["admin"]}><Navigate to="/admin/staff" replace /></ProtectedRoute>} />
+      <Route path="/employee" element={<ProtectedRoute allowedRoles={["admin", "staff", "employee", "hr", "finance", "marketing", "tech", "operations"]}><EmployeeHome /></ProtectedRoute>} />
 
       {/* Role redirect hub */}
       <Route path="/portal" element={<RoleRedirect />} />
+
+      <Route path="/hr" element={<ProtectedRoute allowedRoles={["admin", "hr"]}><PortalLayout role="hr" basePath="/hr" navItems={hrNav} /></ProtectedRoute>}>
+        <Route index element={<Navigate to="dashboard" replace />} />
+        <Route path="dashboard" element={<RoleDashboard role="hr" />} />
+        <Route path="workspace" element={<EmployeeWorkspace />} />
+        <Route path="staff" element={<Staff />} />
+        <Route path="attendance" element={<EmployeeWorkspace section="attendance" />} />
+        <Route path="leave" element={<EmployeeWorkspace section="leaveRequests" />} />
+        <Route path="documents" element={<EmployeeWorkspace section="employeeDocuments" />} />
+        <Route path="tasks" element={<EmployeeWorkspace section="employeeTasks" />} />
+        <Route path="reports" element={<EmployeeWorkspace section="dailyReports" />} />
+        <Route path="staff-queries" element={<EmployeeWorkspace section="staffQueries" />} />
+        <Route path="customer-queries" element={<EmployeeWorkspace section="customerQueries" />} />
+        <Route path="performance" element={<EmployeeWorkspace section="performanceReviews" />} />
+        <Route path="announcements" element={<EmployeeWorkspace section="announcements" />} />
+        <Route path="activity" element={<EmployeeWorkspace section="auditLogs" />} />
+        <Route path="profile" element={<PortalProfile />} />
+        <Route path="settings" element={<PortalSettings />} />
+        <Route path="authenticator" element={<Authenticator />} />
+        <Route path="change-password" element={<ChangePassword />} />
+      </Route>
+
+      <Route path="/finance" element={<ProtectedRoute allowedRoles={["admin", "finance"]}><PortalLayout role="finance" basePath="/finance" navItems={financeNav} /></ProtectedRoute>}>
+        <Route index element={<Navigate to="dashboard" replace />} />
+        <Route path="dashboard" element={<RoleDashboard role="finance" />} />
+        <Route path="workspace" element={<EmployeeWorkspace />} />
+        <Route path="profile" element={<PortalProfile />} />
+        <Route path="settings" element={<PortalSettings />} />
+        <Route path="authenticator" element={<Authenticator />} />
+        <Route path="change-password" element={<ChangePassword />} />
+        <Route path="invoices" element={<AdminInvoices />} />
+        <Route path="receipts" element={<ReceiptManager role="finance" />} />
+        <Route path="payments" element={<FinancePayments />} />
+      </Route>
+
+      {(["marketing", "tech", "operations"] as const).map((role) => (
+        <Route key={role} path={`/${role}`} element={<ProtectedRoute allowedRoles={["admin", role]}><PortalLayout role={role} basePath={`/${role}`} navItems={teamNav(`/${role}`)} /></ProtectedRoute>}>
+          <Route index element={<Navigate to="dashboard" replace />} />
+          <Route path="dashboard" element={<RoleDashboard role={role} />} />
+          <Route path="workspace" element={<EmployeeWorkspace />} />
+          <Route path="profile" element={<PortalProfile />} />
+          <Route path="settings" element={<PortalSettings />} />
+          <Route path="authenticator" element={<Authenticator />} />
+          <Route path="change-password" element={<ChangePassword />} />
+        </Route>
+      ))}
 
       {/* Customer portal */}
       <Route
@@ -229,6 +305,7 @@ export default function AppRoutes() {
     <Route index element={<Navigate to="dashboard" replace />} />
 
     <Route path="dashboard" element={<StaffDashboard />} />
+    <Route path="workspace" element={<EmployeeWorkspace />} />
     <Route path="daily-reports" element={<DailyReports />} />
         <Route
   path="customers"
@@ -240,11 +317,7 @@ export default function AppRoutes() {
   element={<ProjectDetails />}
 />
         <Route path="milestones" element={<PlaceholderPage title="Milestones" />} />
-        <Route path="payments" element={<StaffPayments />} />
-<Route path="receipts" element={<StaffReceipts />} />
         <Route path="documents" element={<PlaceholderPage title="Documents" />} />
-        <Route path="invoices" element={<StaffInvoices />} />
-        <Route path="employees" element={<Employees />} />
         <Route path="authenticator" element={<Authenticator />} />
         <Route path="profile" element={<PortalProfile />} />
         <Route path="settings" element={<PortalSettings />} />
@@ -267,11 +340,12 @@ export default function AppRoutes() {
   <Route index element={<Navigate to="dashboard" replace />} />
 
   <Route path="dashboard" element={<AdminDashboard />} />
+  <Route path="workspace" element={<EmployeeWorkspace />} />
 
   <Route path="customers" element={<Customers />} />
   <Route path="customers/:id" element={<CustomerProfile />} />
   <Route path="staff" element={<Staff />} />
-  <Route path="employees" element={<Employees />} />
+  <Route path="employees" element={<Navigate to="/admin/staff" replace />} />
   <Route path="authenticator" element={<Authenticator />} />
   <Route
 

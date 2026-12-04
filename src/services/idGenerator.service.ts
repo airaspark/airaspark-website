@@ -39,6 +39,7 @@ export async function generateId(
   type: keyof IdCounter,
   year: number = new Date().getFullYear()
 ): Promise<string> {
+  if (type === "staff") throw new Error("Staff employee IDs are assigned by the employee creation service.");
   const counterRef = doc(
     db,
     COLLECTIONS.counters,
@@ -98,7 +99,7 @@ export async function generateCustomerId() {
 ========================================================== */
 
 export async function generateStaffId() {
-  return generateId("staff");
+  throw new Error("Staff employee IDs are assigned by the employee creation service.");
 }
 
 /* ==========================================================

@@ -1,4 +1,4 @@
-export type UserRole = "admin" | "staff" | "employee" | "customer" | "pending";
+export type UserRole = "admin" | "hr" | "finance" | "marketing" | "tech" | "operations" | "staff" | "employee" | "customer" | "pending";
 
 export interface UserProfile {
   uid: string;

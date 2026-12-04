@@ -7,6 +7,8 @@ import ViewStaffModal from "@/components/admin/staff/ViewStaffModal";
 import DeleteStaffModal from "@/components/admin/staff/DeleteStaffModal";
 import StaffTable from "@/components/admin/staff/StaffTable";
 import StaffLoginQrModal from "@/components/admin/staff/StaffLoginQrModal";
+import { useAuth } from "@/hooks/useAuth";
+import { filterStaffRecords } from "../../../shared/staffRecords.js";
 
 import {
   getStaff,
@@ -14,8 +16,15 @@ import {
 } from "@/services/staff.service";
 
 export default function Staff() {
+  const { user } = useAuth();
+  const isAdmin = String(user?.role || "").toUpperCase() === "ADMIN";
   const [staff, setStaff] = useState<StaffType[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [search, setSearch] = useState("");
+  const [roleFilter, setRoleFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [departmentFilter, setDepartmentFilter] = useState("all");
 
   // Add Modal
   const [openAddModal, setOpenAddModal] = useState(false);
@@ -37,12 +46,14 @@ export default function Staff() {
   async function loadStaff() {
     try {
       setLoading(true);
+      setLoadError("");
 
       const data = await getStaff();
 
       setStaff(data);
     } catch (err) {
       console.error(err);
+      setLoadError(err instanceof Error ? err.message : "Could not load employee records. Check your connection and permissions, then retry.");
     } finally {
       setLoading(false);
     }
@@ -51,6 +62,9 @@ export default function Staff() {
   useEffect(() => {
     loadStaff();
   }, []);
+
+  const visibleStaff = filterStaffRecords(staff, { search, role: roleFilter, department: departmentFilter, status: statusFilter });
+  const departments = [...new Set(staff.map((member) => member.department).filter(Boolean))].sort();
 
   return (
     <>
@@ -91,16 +105,23 @@ export default function Staff() {
             className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-500"
           />
 
-          <input
-            placeholder="Search Staff..."
-            className="w-full rounded-2xl border border-gray-700 bg-gray-900 py-4 pl-12 pr-4 outline-none focus:border-blue-500"
-          />
+          <div className="grid gap-3 md:grid-cols-[1fr_160px_180px_180px]">
+            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search Staff..." className="w-full rounded-2xl border border-gray-700 bg-gray-900 py-4 pl-12 pr-4 outline-none focus:border-blue-500" />
+            <select value={roleFilter} onChange={(event) => setRoleFilter(event.target.value)} aria-label="Filter by role" className="rounded-2xl border border-gray-700 bg-gray-900 px-4 py-3 text-white"><option value="all">All roles</option><option value="ADMIN">Admin</option><option value="HR">HR</option><option value="FINANCE">Finance</option><option value="MARKETING">Marketing</option><option value="TECH">Tech</option><option value="OPERATIONS">Operations</option><option value="STAFF">Normal Staff</option></select>
+            <select value={departmentFilter} onChange={(event) => setDepartmentFilter(event.target.value)} aria-label="Filter by department" className="rounded-2xl border border-gray-700 bg-gray-900 px-4 py-3 text-white"><option value="all">All departments</option>{departments.map(department=><option key={department} value={department}>{department}</option>)}</select>
+            <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} aria-label="Filter by status" className="rounded-2xl border border-gray-700 bg-gray-900 px-4 py-3 text-white"><option value="all">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option></select>
+          </div>
 
         </div>
 
         {/* Staff Table */}
 
-        {loading ? (
+        {loadError && staff.length === 0 ? (
+          <div role="alert" className="rounded-2xl border border-red-700/50 bg-gray-900 p-8 text-center">
+            <p className="text-red-200">Employee records could not be loaded: {loadError}</p>
+            <button onClick={loadStaff} className="mt-4 rounded-xl bg-blue-600 px-5 py-2 text-white hover:bg-blue-700">Retry</button>
+          </div>
+        ) : loading && staff.length === 0 ? (
 
           <div className="rounded-2xl border border-gray-700 bg-gray-900 py-20 text-center">
 
@@ -144,10 +165,15 @@ export default function Staff() {
 
           </div>
 
+        ) : visibleStaff.length === 0 ? (
+          <div className="rounded-2xl border border-gray-700 bg-gray-900 py-12 text-center text-gray-400">
+            No employees match these filters.
+            <button onClick={() => { setSearch(""); setRoleFilter("all"); setStatusFilter("all"); setDepartmentFilter("all"); }} className="ml-2 text-blue-300 hover:text-blue-200">Clear filters</button>
+          </div>
         ) : (
 
           <StaffTable
-            staff={staff}
+            staff={visibleStaff}
             onView={(member: StaffType) => {
               setViewStaff(member);
               setOpenViewModal(true);
@@ -161,6 +187,7 @@ export default function Staff() {
               setOpenDeleteModal(true);
             }}
             onLoginQr={(member: StaffType) => setQrStaff(member)}
+            canManageQr={isAdmin}
           />
 
         )}
@@ -173,6 +200,8 @@ export default function Staff() {
         open={openAddModal}
         onClose={() => setOpenAddModal(false)}
         onCreated={loadStaff}
+        canManageQr={isAdmin}
+        canAssignRoles={isAdmin}
       />
 
       {/* Edit Staff */}
@@ -185,6 +214,7 @@ export default function Staff() {
           setEditingStaff(null);
         }}
         onSaved={loadStaff}
+        canAssignRoles={isAdmin}
       />
 
       {/* View Staff */}
@@ -208,10 +238,11 @@ export default function Staff() {
           setDeleteStaffData(null);
         }}
         onDeleted={loadStaff}
+        canPermanentlyDelete={isAdmin}
       />
 
       <StaffLoginQrModal
-        open={!!qrStaff}
+        open={isAdmin && !!qrStaff}
         staff={qrStaff}
         onClose={() => setQrStaff(null)}
       />

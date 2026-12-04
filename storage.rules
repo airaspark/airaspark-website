@@ -4,7 +4,11 @@ service firebase.storage {
   match /b/{bucket}/o {
 
     function isAuthenticated() {
-      return request.auth != null;
+      return request.auth != null
+        && request.auth.token.aeisLinked == true
+        && firestore.exists(/databases/(default)/documents/users/$(request.auth.uid))
+        && firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.isLinked == true
+        && firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.accountActive != false;
     }
 
     function getUserData() {
@@ -12,15 +16,47 @@ service firebase.storage {
     }
 
     function isAdmin() {
-      return isAuthenticated() && getUserData().role == 'admin';
+      return isAuthenticated() && request.auth.token.aeisRole == 'admin' && firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'admin';
     }
 
     function isStaff() {
-      return isAuthenticated() && getUserData().role == 'staff';
+      return isAuthenticated() && (request.auth.token.aeisRole == 'staff' || request.auth.token.aeisRole == 'employee') && (firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'staff' || firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'employee');
     }
 
     function isCustomer() {
-      return isAuthenticated() && getUserData().role == 'customer';
+      return isAuthenticated() && request.auth.token.aeisRole == 'customer' && firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'customer';
+    }
+
+    function isHR() {
+      return isAuthenticated() && request.auth.token.aeisRole == 'hr' && firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'hr';
+    }
+
+    function isFinance() {
+      return isAuthenticated() && request.auth.token.aeisRole == 'finance' && firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'finance';
+    }
+
+    function isMarketing() {
+      return isAuthenticated() && request.auth.token.aeisRole == 'marketing' && firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'marketing';
+    }
+
+    function isTech() {
+      return isAuthenticated() && request.auth.token.aeisRole == 'tech' && firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'tech';
+    }
+
+    function isOperations() {
+      return isAuthenticated() && request.auth.token.aeisRole == 'operations' && firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'operations';
+    }
+
+    function isEmployee() {
+      return isHR() || isFinance() || isMarketing() || isTech() || isOperations() || isStaff();
+    }
+
+    function ownsCustomer(customerId) {
+      return isCustomer() && getUserData().entityId == customerId;
+    }
+
+    function ownsReceipt(receiptId) {
+      return isCustomer() && firestore.get(/databases/(default)/documents/receipts/$(receiptId)).data.customerId == getUserData().entityId;
     }
 
     match /agreements/{allPaths=**} {
@@ -33,9 +69,9 @@ service firebase.storage {
       allow write: if isAdmin() || isStaff();
     }
 
-    match /receipts/{allPaths=**} {
-      allow read: if isAdmin() || isStaff() || isCustomer();
-      allow write: if isAdmin() || isStaff();
+    match /receipts/{receiptId}/{allPaths=**} {
+      allow read: if isAdmin() || isFinance() || ownsReceipt(receiptId);
+      allow write: if isAdmin() || isFinance();
     }
 
     match /completion-certificates/{allPaths=**} {
@@ -48,9 +84,25 @@ service firebase.storage {
       allow write: if isAdmin() || isStaff();
     }
 
-    match /documents/{allPaths=**} {
-      allow read: if isAdmin() || isStaff() || isCustomer();
-      allow write: if isAdmin() || isStaff();
+    match /documents/{customerId}/{allPaths=**} {
+      allow read: if isAdmin() || isHR() || ownsCustomer(customerId);
+      allow write: if isAdmin() || isHR() || ownsCustomer(customerId);
+    }
+
+    match /employee-documents/{uid}/{allPaths=**} {
+      allow read, write: if isAdmin() || isHR() || (isAuthenticated() && request.auth.uid == uid);
+    }
+
+    match /project-documents/{projectId}/{allPaths=**} {
+      allow read: if isAdmin() || (isAuthenticated() && (isMarketing() || isTech() || isOperations())
+        && firestore.get(/databases/(default)/documents/projects/$(projectId)).data.assignedStaffIds.hasAny([request.auth.uid]));
+      allow write: if isAdmin();
+    }
+
+    match /project-images/{projectId}/{allPaths=**} {
+      allow read: if isAdmin() || (isAuthenticated() && (isMarketing() || isTech() || isOperations())
+        && firestore.get(/databases/(default)/documents/projects/$(projectId)).data.assignedStaffIds.hasAny([request.auth.uid]));
+      allow write: if isAdmin();
     }
 
     match /profile-images/{userId}/{allPaths=**} {

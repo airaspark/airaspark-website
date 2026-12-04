@@ -37,10 +37,10 @@ export default function PortalLayout({
   const toast = useToast();
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
-  const accountLinks = [
+  const accountLinks = role === "hr" ? [] : [
     { label: "Profile", path: `${basePath}/profile`, icon: User },
     { label: "Settings", path: `${basePath}/settings`, icon: Settings },
-    ...(role === "staff" || role === "admin" ? [{ label: "Authenticator", path: `${basePath}/authenticator`, icon: ShieldCheck }] : []),
+    ...(["staff", "admin", "hr", "finance"].includes(role) ? [{ label: "Authenticator", path: `${basePath}/authenticator`, icon: ShieldCheck }] : []),
     {
       label: "Change Password",
       path: `${basePath}/change-password`,
@@ -59,7 +59,7 @@ export default function PortalLayout({
   }
 
   const roleLabel =
-    role === "admin" ? "Admin" : role === "staff" ? "Staff" : role === "employee" ? "Employee" : "Customer";
+    role === "admin" ? "Admin" : role === "hr" ? "HR" : role === "finance" ? "Finance" : role === "marketing" ? "Marketing" : role === "tech" ? "Tech" : role === "operations" ? "Operations" : role === "staff" ? "Normal Staff" : role === "employee" ? "Employee" : "Customer";
 
   return (
     <div className="min-h-screen portal-bg flex">

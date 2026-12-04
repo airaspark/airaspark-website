@@ -73,7 +73,6 @@ export interface Project extends BaseEntity {
   title: string;
   description: string;
 
-  // Reserved for future Staff module
   assignedStaffIds: string[];
 
   status:
@@ -93,6 +92,17 @@ export interface Project extends BaseEntity {
   budget: number;
   totalCost: number;
   paidAmount: number;
+
+  /**
+   * Billing currency for the project.
+   *
+   * INR = Indian Rupee
+   * USD = US Dollar
+   *
+   * Default for existing projects should be treated
+   * as INR until we migrate older records.
+   */
+  currency: "INR" | "USD";
 
   startDate: string;
   deadline: string;

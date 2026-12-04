@@ -17,6 +17,8 @@ import staffDashboardRoutes from "./api/staffDashboard.js";
 import staffCustomersRoutes from "./api/staffCustomers.js";
 import employeeRoutes from "./api/employees.js";
 import employeeLoginRoutes from "./api/employeeLogin.js";
+import roleDashboardRoutes from "./api/roleDashboard.js";
+import employeeModuleRoutes from "./api/employeeModules.js";
 
 dotenv.config();
 
@@ -56,6 +58,8 @@ app.use("/api/dashboard", staffDashboardRoutes);
 app.use("/api/staff", staffCustomersRoutes);
 app.use("/api/employees", employeeRoutes);
 app.use("/api/employee-login", employeeLoginRoutes);
+app.use("/api/role-dashboard", roleDashboardRoutes);
+app.use("/api/employee-modules", employeeModuleRoutes);
 
 // ==============================
 

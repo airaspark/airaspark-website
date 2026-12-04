@@ -9,19 +9,25 @@ import {
 } from "react";
 import { onAuthStateChanged, type User as FirebaseUser } from "firebase/auth";
 import { auth as firebaseAuth } from "@/firebase";
-import { getUserProfile, upsertUserFromAuth } from "@/services/user.service";
+import { getUserProfile } from "@/services/user.service";
 import { setAuthPersistence, signOut } from "@/services/auth.service";
 import { checkEmployeeSession, registerEmployeeSession } from "@/services/employee.service";
 import { getRememberMePreference } from "@/utils/session";
 import type { UserProfile, UserRole } from "@/types";
 
 async function getAuthenticatedProfile(fbUser: FirebaseUser) {
-  const [storedProfile, token] = await Promise.all([getUserProfile(fbUser.uid), fbUser.getIdTokenResult()]);
+  const idToken = await fbUser.getIdToken();
+  const response = await fetch("/api/auth/profile", { method: "POST", headers: { Authorization: `Bearer ${idToken}` } });
+  const result = await response.json();
+  if (response.ok && result.success && result.profile) {
+    await fbUser.getIdToken(true);
+    const profile = result.profile as UserProfile;
+    return { ...profile, uid: fbUser.uid, role: profile.role as UserRole };
+  }
+  const storedProfile = await getUserProfile(fbUser.uid);
+  const token = await fbUser.getIdTokenResult();
   const trustedRole = token.claims.aeisRole;
-  const profile = !storedProfile && trustedRole === "staff"
-    ? await upsertUserFromAuth(fbUser.uid, { email: fbUser.email, phone: fbUser.phoneNumber, displayName: fbUser.displayName, photoURL: fbUser.photoURL })
-    : storedProfile;
-  return profile && typeof trustedRole === "string" ? { ...profile, role: trustedRole as UserRole } : profile;
+  return storedProfile && typeof trustedRole === "string" ? { ...storedProfile, role: trustedRole as UserRole } : storedProfile;
 }
 
 interface AuthContextValue {

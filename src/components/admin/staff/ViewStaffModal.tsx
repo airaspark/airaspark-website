@@ -1,4 +1,5 @@
 import type { Staff } from "@/services/staff.service";
+import { EMPLOYEE_ROLE_LABELS } from "../../../../shared/aeisPermissions.js";
 
 interface Props {
   open: boolean;
@@ -46,7 +47,7 @@ export default function ViewStaffModal({
             </h3>
 
             <p className="text-gray-400">
-              {staff.staffId}
+              {staff.employeeId || staff.staffId}
             </p>
 
           </div>
@@ -71,9 +72,11 @@ export default function ViewStaffModal({
           />
 
           <InfoCard
-            title="Role"
-            value="Staff"
+            title="Employee Role"
+            value={EMPLOYEE_ROLE_LABELS[staff.role] || "Normal Staff"}
           />
+
+          <InfoCard title="Department" value={staff.department || "-"} />
 
         </div>
 

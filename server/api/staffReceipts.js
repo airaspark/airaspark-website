@@ -1,5 +1,6 @@
 import express from "express";
 import { auth, firestore } from "../firebaseAdmin.js";
+import { resolvePrincipal } from "../utils/authorization.js";
 
 const router = express.Router();
 
@@ -39,29 +40,15 @@ async function requireFirebaseUser(req, res, next) {
 
 async function requireStaff(req, res, next) {
   try {
-    const snapshot = await firestore
-      .collection("staff")
-      .where("firebaseUid", "==", req.firebaseUser.uid)
-      .limit(1)
-      .get();
-
-    if (snapshot.empty) {
+    const principal = await resolvePrincipal(req.firebaseUser.uid);
+    if (!["ADMIN", "FINANCE"].includes(principal.role)) {
       return res.status(403).json({
         success: false,
         message: "Staff account not found.",
       });
     }
 
-    const staff = snapshot.docs[0].data();
-
-    if (staff.isActive === false) {
-      return res.status(403).json({
-        success: false,
-        message: "Staff account is inactive.",
-      });
-    }
-
-    req.staff = staff;
+    req.staff = principal.data;
 
     next();
   } catch (error) {

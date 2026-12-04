@@ -5,6 +5,98 @@ import { randomBytes, scryptSync } from "node:crypto";
 import { consumeRecoveryCode, employeeHasPermission, isActiveCardRecord, isActiveSessionRecord, isActiveStaffRecord, isUnexpiredEmployeeLoginCredential, isValidCardReference, isValidEmployeeLoginCredential } from "../server/utils/aeisSecurity.js";
 import { emptyTotpDigits, enterTotpDigit, isFirebaseTotpChallenge, pasteTotpCode, totpBackspaceFocus } from "../src/utils/totpCode.js";
 import { formatEmployeeLoginQr, parseEmployeeLoginQr } from "../src/utils/employeeLoginQr.ts";
+import { can, normalizeEmployeeRole, PERMISSIONS } from "../shared/aeisPermissions.js";
+
+test("employee roles have centralized least-privilege permissions", () => {
+  assert.equal(Object.keys(PERMISSIONS).length, 38);
+  assert.equal(normalizeEmployeeRole("Normal Staff"), "STAFF");
+  assert.equal(normalizeEmployeeRole("marketing"), "MARKETING");
+  assert.equal(normalizeEmployeeRole("tech"), "TECH");
+  assert.equal(normalizeEmployeeRole("operations"), "OPERATIONS");
+  assert.equal(normalizeEmployeeRole("employee"), "STAFF");
+  assert.equal(can("ADMIN", "employeeQrManage"), true);
+  assert.equal(can("HR", "employeeQrManage"), false);
+  assert.equal(can("FINANCE", "financeWrite"), true);
+  assert.equal(can("FINANCE", "financeApproveHighValue"), false);
+  assert.equal(can("FINANCE", "financeAuditRead"), true);
+  assert.equal(can("STAFF", "employeesRead"), false);
+  assert.equal(can("MARKETING", "marketingProjects"), true);
+  assert.equal(can("MARKETING", "financeRead"), false);
+  assert.equal(can("TECH", "technicalIssues"), true);
+  assert.equal(can("OPERATIONS", "operationsReports"), true);
+  assert.equal(can("HR", "employeeRolesWrite"), false);
+  assert.equal(can("FINANCE", "employeesWrite"), false);
+  assert.equal(can("TECH", "financeRead"), false);
+  assert.equal(can("OPERATIONS", "employeeQrManage"), false);
+});
+
+test("each employee role has its intended dashboard and management boundary", async () => {
+  const expected = {
+    ADMIN: ["employeesDelete", "employeeRolesWrite", "employeeQrManage", "financeApproveHighValue"],
+    HR: ["employeesWrite", "employeesDeactivate", "attendanceManage", "leaveManage", "queriesManage"],
+    FINANCE: ["financeRead", "financeWrite", "financeAuditRead"],
+    MARKETING: ["marketingDashboard", "marketingProjects", "marketingCampaigns", "marketingReports"],
+    TECH: ["technicalDashboard", "technicalProjects", "technicalIssues", "technicalDocuments"],
+    OPERATIONS: ["operationsDashboard", "operationsProjects", "operationsReports"],
+    STAFF: ["attendanceOwn", "tasksOwn", "workReportsOwn", "leaveApply"],
+  };
+  for (const [role, allowed] of Object.entries(expected)) for (const permission of allowed) assert.equal(can(role, permission), true, `${role} should have ${permission}`);
+  for (const role of ["HR", "FINANCE", "MARKETING", "TECH", "OPERATIONS", "STAFF"]) {
+    assert.equal(can(role, "employeeQrManage"), false, `${role} cannot manage QR credentials`);
+    assert.equal(can(role, "employeeRolesWrite"), false, `${role} cannot assign roles`);
+  }
+  for (const role of ["HR", "MARKETING", "TECH", "OPERATIONS", "STAFF"]) assert.equal(can(role, "financeRead"), false, `${role} cannot read finance records`);
+  assert.equal(can("FINANCE", "employeesWrite"), false);
+  assert.equal(can("FINANCE", "leaveManage"), false);
+  assert.equal(can("HR", "financeRead"), false);
+
+  const [routes, dashboardApi] = await Promise.all([
+    readFile(new URL("../src/routes/index.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../server/api/roleDashboard.js", import.meta.url), "utf8"),
+  ]);
+  assert.match(routes, /\["marketing", "tech", "operations"\] as const/);
+  assert.match(dashboardApi, /\["MARKETING", "TECH", "OPERATIONS"\]/);
+  assert.match(dashboardApi, /requested !== principal\.role && principal\.role !== "ADMIN"/);
+});
+
+test("HR portal exposes the complete management navigation and protects the finance boundary", async () => {
+  const [routes, modules, dashboard, rules] = await Promise.all([
+    readFile(new URL("../src/routes/index.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../server/api/employeeModules.js", import.meta.url), "utf8"),
+    readFile(new URL("../server/api/roleDashboard.js", import.meta.url), "utf8"),
+    readFile(new URL("../firestore.rules", import.meta.url), "utf8"),
+  ]);
+  for (const item of ["Dashboard", "Staff Management", "Attendance Management", "Leave Management", "Employee Documents", "Staff Tasks", "Daily Work Reports", "Staff Queries", "Customer Queries", "Performance Management", "Announcements", "Employee Activity", "My Work", "Profile", "Settings", "Authenticator", "Change Password"]) {
+    assert.ok(routes.includes(`label: "${item}"`), `HR navigation includes ${item}`);
+  }
+  const nav = routes.slice(routes.indexOf("const hrNav"), routes.indexOf("const financeNav"));
+  assert.doesNotMatch(nav, /Payments|Invoices|Receipts|Payroll|QR Management|Finance/);
+  for (const path of ["attendance", "leave", "documents", "tasks", "reports", "staff-queries", "customer-queries", "performance", "announcements", "activity"]) assert.ok(routes.includes(`path="${path}"`));
+  assert.match(modules, /can\(role, "auditRead"\) && permittedHrActivity\(action\)/);
+  assert.match(modules, /Only HR or Admin can review employee reports/);
+  assert.match(modules, /targetUid !== req\.firebaseUser\.uid/);
+  assert.match(dashboard, /presentToday/);
+  assert.match(dashboard, /approvedLeave/);
+  assert.match(dashboard, /recentActivity/);
+  assert.match(rules, /financial and security events stay hidden[\s\S]*allow read: if isAdmin\(\)/);
+});
+
+test("employee and finance role boundaries are enforced against active linked profiles", async () => {
+  assert.equal(can("ADMIN", "employeesDelete"), true);
+  assert.equal(can("HR", "employeesDelete"), false);
+  assert.equal(can("HR", "employeeQrManage"), false);
+  assert.equal(can("STAFF", "financeRead"), false);
+  const [rules, api, policy] = await Promise.all([
+    readFile(new URL("../firestore.rules", import.meta.url), "utf8"),
+    readFile(new URL("../server/api/employees.js", import.meta.url), "utf8"),
+    readFile(new URL("../server/utils/authorization.js", import.meta.url), "utf8"),
+  ]);
+  assert.match(rules, /function hasActiveProfile\(\)/);
+  assert.match(rules, /data\.accountActive != false/);
+  assert.match(api, /router\.delete\("\/staff\/:staffDocId", requireAdminQr/);
+  assert.match(api, /accountActive: false/);
+  assert.match(policy, /resolvePrincipal\(uid\)/);
+});
 
 const cardReference = "550e8400-e29b-41d4-a716-446655440000";
 
@@ -33,7 +125,7 @@ test("the existing Add Staff save path creates once and opens automatic QR issua
   ]);
   assert.match(addStaff, /await createStaff\(/);
   assert.match(addStaff, /setCreatedStaff\(staffTarget\)/);
-  assert.match(addStaff, /autoGenerate=\{createdStaff\.active\}/);
+  assert.match(addStaff, /autoGenerate=\{createdStaff\.active && canManageQr\}/);
   assert.match(qrModal, /issueStaffLoginCredential\(staff\.id, expiresAt\)/);
   assert.match(qrModal, /Download QR as PNG/);
   assert.match(qrModal, /Retry QR PNG/);

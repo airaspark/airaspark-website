@@ -1,5 +1,6 @@
 import express from "express";
 import { auth, firestore } from "../firebaseAdmin.js";
+import { resolvePrincipal } from "../utils/authorization.js";
 
 const router = express.Router();
 
@@ -22,9 +23,7 @@ async function requireFirebaseUser(req, res, next) {
   }
 
   try {
-    req.firebaseUser = await auth.verifyIdToken(
-      header.slice("Bearer ".length)
-    );
+    req.firebaseUser = await auth.verifyIdToken(header.slice("Bearer ".length), true);
 
     next();
   } catch (error) {
@@ -39,19 +38,9 @@ async function requireFirebaseUser(req, res, next) {
 }
 
 async function getStaffId(uid) {
-  const user = await firestore
-    .collection("users")
-    .doc(uid)
-    .get();
-
-  if (
-    !user.exists ||
-    user.data()?.role !== "staff"
-  ) {
-    return null;
-  }
-
-  return user.data().entityId;
+  const principal = await resolvePrincipal(uid);
+  if (principal.role !== "STAFF") return null;
+  return { staffId: principal.data?.staffId || principal.data?.employeeId || null, data: principal.data };
 }
 
 router.get(
@@ -59,11 +48,11 @@ router.get(
   requireFirebaseUser,
   async (req, res) => {
     try {
-      const staffId = await getStaffId(
+      const staffPrincipal = await getStaffId(
         req.firebaseUser.uid
       );
 
-      if (!staffId) {
+      if (!staffPrincipal) {
         return sendError(
           res,
           403,
@@ -71,37 +60,16 @@ router.get(
         );
       }
 
-            const staffSnapshot = await firestore
-        .collection("staff")
-        .where("staffId", "==", staffId)
-        .limit(1)
-        .get();
-
-      if (staffSnapshot.empty) {
-        return sendError(
-          res,
-          404,
-          "Staff profile not found."
-        );
-      }
-
-      const staff = staffSnapshot.docs[0].data();
+      const staff = staffPrincipal.data;
 
       const assignedCustomers =
         Array.isArray(staff.assignedCustomers)
           ? staff.assignedCustomers
           : [];
 
-      const [
-        customersSnapshot,
-        projectsSnapshot,
-        paymentsSnapshot,
-        receiptsSnapshot,
-      ] = await Promise.all([
+      const [customersSnapshot, projectsSnapshot] = await Promise.all([
         firestore.collection("customers").get(),
         firestore.collection("projects").get(),
-        firestore.collection("payments").get(),
-        firestore.collection("receipts").get(),
       ]);
 
       const customers =
@@ -118,31 +86,12 @@ router.get(
           )
         );
 
-      const payments =
-        paymentsSnapshot.docs.filter((doc) =>
-          assignedCustomers.includes(
-            doc.data().customerId
-          )
-        );
-
-      const receipts =
-        receiptsSnapshot.docs.filter((doc) =>
-          assignedCustomers.includes(
-            doc.data().customerId
-          )
-        );
-
               const stats = {
         assignedCustomers: customers.length,
 
         activeProjects: projects.filter(
           (project) =>
             project.data().status !== "Completed"
-        ).length,
-
-        pendingUploads: receipts.filter(
-          (receipt) =>
-            receipt.data().approved === false
         ).length,
 
         dueMilestones: projects.filter(
@@ -168,30 +117,12 @@ router.get(
         )
         .slice(0, 5);
 
-      const recentPayments = payments
-        .map((doc) => ({
-          id: doc.id,
-          ...doc.data(),
-        }))
-        .sort(
-          (a, b) =>
-            new Date(
-              b.paidAt ?? b.createdAt
-            ).getTime() -
-            new Date(
-              a.paidAt ?? a.createdAt
-            ).getTime()
-        )
-        .slice(0, 10);
-
               return res.json({
         success: true,
 
         stats,
 
         recentProjects,
-
-        recentPayments,
 
         customers: customers.map((doc) => ({
           id: doc.id,

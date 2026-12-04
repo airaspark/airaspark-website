@@ -20,11 +20,11 @@ import {
 } from "@/services/receiptFiles.service";
 
 interface ReceiptsProps {
-  role?: "admin" | "staff";
+  role?: "admin" | "staff" | "finance";
 }
 
 interface ReceiptManagerProps {
-  role?: "admin" | "staff";
+  role?: "admin" | "staff" | "finance";
 }
 
 export default function ReceiptManager({
@@ -173,7 +173,7 @@ function downloadPdf(url: string | null) {
       </div>
 
       {/* Summary */}
-      {role === "admin" && (
+      {(role === "admin" || role === "finance") && (
       <div className="grid gap-6 md:grid-cols-3">
 
         <div className="rounded-2xl border border-gray-700 bg-gray-800 p-6">
