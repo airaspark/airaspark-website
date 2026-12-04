@@ -13,6 +13,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { useAuth } from "@/hooks/useAuth";
+import { auth } from "@/firebase";
 import { SkeletonCard } from "@/components/ui/Skeleton";
 
 import {
@@ -44,6 +45,7 @@ export default function AdminDashboard() {
 
   const [pendingReceipts, setPendingReceipts] =
     useState<any[]>([]);
+  const [employeeStats, setEmployeeStats] = useState<Record<string, number> | null>(null);
 
   async function loadDashboard() {
     try {
@@ -74,6 +76,17 @@ setPendingReceipts(data.pendingReceipts);
   useEffect(() => {
     if (!loading) {
       loadDashboard();
+      void (async () => {
+        try {
+          const token = await auth.currentUser?.getIdToken();
+          if (!token) return;
+          const response = await fetch("/api/role-dashboard/admin", { headers: { Authorization: `Bearer ${token}` } });
+          const result = await response.json();
+          if (response.ok && result.success) setEmployeeStats(result.stats as Record<string, number>);
+        } catch (error) {
+          console.error("Employee dashboard summary unavailable:", error);
+        }
+      })();
     }
   }, [loading]);
 
@@ -197,6 +210,13 @@ setPendingReceipts(data.pendingReceipts);
         ))}
 
       </div>
+
+      {employeeStats && <section className="space-y-4">
+        <header><h2 className="text-2xl font-bold text-[var(--portal-text)]">Employee operations</h2><p className="mt-1 text-sm text-[var(--portal-muted)]">Current employee, attendance, HR and payment totals.</p></header>
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {[["Employees", "totalEmployees", "/admin/staff"], ["Active", "activeEmployees", "/admin/staff"], ["Inactive", "inactiveEmployees", "/admin/staff"], ["HR", "hrEmployees", "/admin/staff"], ["Finance", "financeEmployees", "/admin/staff"], ["Staff", "staffEmployees", "/admin/staff"], ["Attendance today", "todayAttendance", "/admin/workspace"], ["Absent today", "absentToday", "/admin/workspace"], ["Pending leave", "pendingLeave", "/admin/workspace"], ["Employee queries", "employeeQueries", "/admin/workspace"], ["Customer queries", "customerQueries", "/admin/workspace"], ["Payments", "totalPayments", "/admin/payments"], ["Pending payments", "pendingPayments", "/admin/payments"], ["Invoices", "invoices", "/admin/invoices"], ["Receipts", "receipts", "/admin/receipts"]].map(([label, key, link]) => <Link key={key} to={link} className="portal-card p-4 transition hover:border-blue-500"><p className="text-sm text-[var(--portal-muted)]">{label}</p><p className="mt-2 text-2xl font-bold text-[var(--portal-accent)]">{employeeStats[key] ?? 0}</p></Link>)}
+        </div>
+      </section>}
 
             {/* Revenue Overview */}
 

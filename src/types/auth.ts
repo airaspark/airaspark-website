@@ -13,6 +13,9 @@ export interface UserProfile {
   role: UserRole;
   entityId: string | null;
   isLinked: boolean;
+  mustChangePassword?: boolean;
+  credentialStatus?: "temporary" | "active" | "provisioning" | null;
+  passwordChangedAt?: string | null;
 
   createdAt: string;
   updatedAt: string;

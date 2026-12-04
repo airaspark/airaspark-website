@@ -106,10 +106,10 @@ export async function getStaff() {
 
 export async function createStaff(
   data: Record<string, unknown>
-): Promise<{ id: string; staffId: string; employeeId?: string }> {
+): Promise<{ id: string; staffId: string; employeeId?: string; temporaryPassword?: string; role?: Staff["role"]; email?: string }> {
   const result = await createStaffAccount(data);
   const employeeId = typeof result.staff.employeeId === "string" ? result.staff.employeeId : undefined;
-  return { id: result.staff.id, staffId: employeeId || String(result.staff.staffId), employeeId };
+  return { id: result.staff.id, staffId: employeeId || String(result.staff.staffId), employeeId, temporaryPassword: typeof result.temporaryPassword === "string" ? result.temporaryPassword : undefined, role: result.staff.role as Staff["role"], email: String(result.staff.email || "") };
 }
 
 export async function updateStaff(

@@ -13,6 +13,7 @@ import { auth as firebaseAuth, db } from "@/firebase";
 import { COLLECTIONS } from "@/utils/constants";
 import { serverTimestamp, timestampToIso } from "@/services/idGenerator.service";
 import type { UserProfile, UserRole } from "@/types";
+import { normalizeEmployeeRole } from "../../shared/aeisPermissions.js";
 import { getAdminByUid } from "@/services/admin.service";
 import { getStaffByUid, getStaffByEmail, getStaffByPhone } from "@/services/staff.service";
 import { getCustomerByFirebaseUid, getCustomerByPhone } from "@/services/customer.service";
@@ -35,6 +36,9 @@ function mapUserDoc(uid: string, data: Record<string, unknown>): UserProfile {
   entityId: (data.entityId as string) ?? null,
 
   isLinked: Boolean(data.isLinked),
+  mustChangePassword: data.mustChangePassword === true,
+  credentialStatus: (data.credentialStatus as UserProfile["credentialStatus"]) ?? null,
+  passwordChangedAt: data.passwordChangedAt ? timestampToIso(data.passwordChangedAt as never) : null,
 
   createdAt: timestampToIso(data.createdAt as never),
 
@@ -278,6 +282,8 @@ export async function upsertUserFromAuth(
 
   const staff = await findStaffMatch(uid, normalizedEmail, normalizedPhone);
   if (staff) {
+    const normalizedRole = normalizeEmployeeRole(staff.data.role);
+    const staffPortalRole = (normalizedRole && normalizedRole !== "ADMIN" ? normalizedRole.toLowerCase() : "staff") as UserRole;
     if ((staff.data.firebaseUid as string | null) !== uid) {
       await updateDoc(doc(db, COLLECTIONS.staff, staff.id), {
         firebaseUid: uid,
@@ -287,7 +293,7 @@ export async function upsertUserFromAuth(
 
     if (existing) {
       await updateUserProfile(uid, {
-        role: "staff",
+        role: staffPortalRole,
         entityId: staff.data.staffId as string,
         isLinked: true,
         email: authData.email ?? existing.email,
@@ -301,7 +307,7 @@ export async function upsertUserFromAuth(
 
     return createUserProfile(uid, {
       ...authData,
-      role: "staff",
+      role: staffPortalRole,
       entityId: staff.data.staffId as string,
       isLinked: true,
     });

@@ -74,7 +74,8 @@ test("HR portal exposes the complete management navigation and protects the fina
   for (const path of ["attendance", "leave", "documents", "tasks", "reports", "staff-queries", "customer-queries", "performance", "announcements", "activity"]) assert.ok(routes.includes(`path="${path}"`));
   assert.match(modules, /can\(role, "auditRead"\) && permittedHrActivity\(action\)/);
   assert.match(modules, /Only HR or Admin can review employee reports/);
-  assert.match(modules, /targetUid !== req\.firebaseUser\.uid/);
+  assert.match(modules, /findEmployeeByPermanentId/);
+  assert.match(modules, /storageIdentifier = delegatedProfile \? targetEmployeeId : req\.firebaseUser\.uid/);
   assert.match(dashboard, /presentToday/);
   assert.match(dashboard, /approvedLeave/);
   assert.match(dashboard, /recentActivity/);

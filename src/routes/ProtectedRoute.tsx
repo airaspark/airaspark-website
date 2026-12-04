@@ -26,6 +26,10 @@ export default function ProtectedRoute({
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
+  if (user.mustChangePassword && location.pathname !== "/employee/set-password") {
+    return <Navigate to="/employee/set-password" replace state={{ from: location }} />;
+  }
+
   if (
     requireLinked &&
     user.role === "customer" &&

@@ -185,6 +185,7 @@ export default function Login() {
       toast.success("Welcome back!");
       redirectAfterLogin(profile.role);
     } catch (err) {
+      if (beginTotpChallenge(err)) return;
       if (err instanceof Error && err.message.toLowerCase().includes("authenticator mfa")) {
         setTab("recovery");
         toast.error(err.message);

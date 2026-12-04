@@ -13,6 +13,7 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/users/$(request.auth.uid))
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isLinked == true
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.accountActive != false
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.mustChangePassword != true
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == request.auth.token.aeisRole;
     }
 
@@ -69,12 +70,14 @@ service cloud.firestore {
       allow read: if isOwner(userId) || isAdmin();
 
       allow create: if isOwner(userId)
+        && request.resource.data.keys().hasOnly(["uid", "email", "phone", "displayName", "photoURL", "profilePhoto", "role", "entityId", "isLinked", "accountActive", "createdAt", "updatedAt", "lastLoginAt"])
         && request.resource.data.role == request.auth.token.aeisRole
         && request.resource.data.entityId == request.auth.token.aeisEntityId
         && request.resource.data.isLinked == request.auth.token.aeisLinked
         && request.resource.data.accountActive != false;
 
       allow update: if isAdmin() || (isOwner(userId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["email", "phone", "displayName", "photoURL", "profilePhoto", "updatedAt", "lastLoginAt"])
         && request.resource.data.role == request.auth.token.aeisRole
         && request.resource.data.entityId == request.auth.token.aeisEntityId
         && request.resource.data.isLinked == request.auth.token.aeisLinked

@@ -2,6 +2,8 @@ import express from "express";
 import { auth, firestore } from "../firebaseAdmin.js";
 import { Timestamp } from "firebase-admin/firestore";
 import { can } from "../../shared/aeisPermissions.js";
+import { isCalendarDate, validateLeaveApplication } from "../../shared/leaveValidation.js";
+import { attendanceDisplayState, parseDeadlineMinutes, summarizeAttendanceRegister } from "../../shared/attendanceRegister.js";
 import { resolvePrincipal } from "../utils/authorization.js";
 
 const router = express.Router();
@@ -16,6 +18,7 @@ router.use(async (req, res, next) => {
     if (!header?.startsWith("Bearer ")) return res.status(401).json({ success: false, message: "Authentication is required." });
     req.firebaseUser = await auth.verifyIdToken(header.slice(7), true);
     req.principal = await resolvePrincipal(req.firebaseUser.uid);
+    if (req.principal.data?.mustChangePassword === true) return res.status(403).json({ success: false, code: "PASSWORD_CHANGE_REQUIRED", message: "Change your temporary password before accessing employee features." });
     if (!employeeRoles.has(req.principal.role) && !(req.principal.role === "CUSTOMER" && req.path.startsWith("/customerQueries"))) return res.status(403).json({ success: false, message: "An active account is required." });
     return next();
   } catch (error) {
@@ -26,6 +29,19 @@ router.use(async (req, res, next) => {
 
 function employeeId(req) {
   return req.principal.data?.employeeId || req.principal.data?.staffId || null;
+}
+
+async function findEmployeeByPermanentId(value) {
+  const requestedId = String(value || "").trim();
+  if (!requestedId) return null;
+  const [employees, staff] = await Promise.all([firestore.collection("employees").get(), firestore.collection("staff").get()]);
+  for (const doc of [...employees.docs, ...staff.docs]) {
+    const data = doc.data();
+    if (String(data.employeeId || data.staffId || "").trim() !== requestedId) continue;
+    const uid = data.firebaseUid || data.uid || (doc.id.length > 20 ? doc.id : null);
+    if (uid) return { uid, employeeId: data.employeeId || data.staffId || requestedId, data };
+  }
+  return null;
 }
 
 async function logEmployeeActivity(req, action, targetId, targetEmployeeId = employeeId(req)) {
@@ -62,6 +78,80 @@ function canReadModule(module, req, data) {
   }
   return false;
 }
+
+function dateInZone(value, timeZone) {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(value);
+  const get = (type) => parts.find((part) => part.type === type)?.value || "";
+  return `${get("year")}-${get("month")}-${get("day")}`;
+}
+
+function isActiveEmployee(data = {}) {
+  return data.active !== false && data.isActive !== false && !["inactive", "disabled", "terminated", "archived", "suspended", "separated", "deleted"].includes(String(data.status || data.accountStatus || "active").trim().toLowerCase());
+}
+
+router.get("/attendance/register/:date", async (req, res) => {
+  try {
+    if (!can(req.principal.role, "attendanceManage")) return res.status(403).json({ success: false, message: "Only HR or Admin can view the staff attendance register." });
+    const selectedDate = String(req.params.date || "");
+    if (!isCalendarDate(selectedDate)) return res.status(400).json({ success: false, message: "Select a valid calendar date." });
+
+    const [employees, staff, attendance, leaves, policySnapshot] = await Promise.all([
+      firestore.collection("employees").get(),
+      firestore.collection("staff").get(),
+      firestore.collection("attendance").get(),
+      firestore.collection("leaveRequests").get(),
+      firestore.collection("settings").doc("attendancePolicy").get(),
+    ]);
+    const policy = policySnapshot.exists ? policySnapshot.data() : {};
+    const timeZone = String(policy.timeZone || process.env.AEIS_ATTENDANCE_TIME_ZONE || "Asia/Kolkata");
+    const configuredDeadline = String(policy.checkInDeadline || process.env.AEIS_ATTENDANCE_DEADLINE || "");
+    const deadlineMinutes = parseDeadlineMinutes(configuredDeadline);
+    const deadlineConfigured = deadlineMinutes !== null;
+    const safeTimeZone = (() => { try { new Intl.DateTimeFormat("en-US", { timeZone }).format(new Date()); return timeZone; } catch { return "Asia/Kolkata"; } })();
+    const now = new Date();
+    const today = dateInZone(now, safeTimeZone);
+    const timeParts = new Intl.DateTimeFormat("en-GB", { timeZone: safeTimeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(now);
+    const currentMinutes = Number(timeParts.find((part) => part.type === "hour")?.value || 0) * 60 + Number(timeParts.find((part) => part.type === "minute")?.value || 0);
+
+    const profiles = new Map();
+    for (const document of [...staff.docs, ...employees.docs]) {
+      const data = document.data();
+      const key = data.firebaseUid || data.uid || data.employeeId || data.staffId || document.id;
+      if (!profiles.has(key)) profiles.set(key, { ...data, firebaseUid: data.firebaseUid || data.uid || null });
+    }
+    const activeProfiles = [...profiles.values()].filter(isActiveEmployee);
+    const attendanceByUid = new Map();
+    for (const document of attendance.docs) {
+      const data = document.data();
+      const recordDate = String(data.date || (data.checkInAt ? dateInZone(data.checkInAt.toDate?.() || new Date(data.checkInAt), safeTimeZone) : "")).slice(0, 10);
+      if (recordDate !== selectedDate || !data.uid) continue;
+      const existing = attendanceByUid.get(data.uid);
+      if (!existing || (data.updatedAt?.toMillis?.() || 0) >= (existing.updatedAt?.toMillis?.() || 0)) attendanceByUid.set(data.uid, data);
+    }
+    const onLeave = new Set(leaves.docs.map((document) => document.data()).filter((leave) => String(leave.status || "").toLowerCase() === "approved" && selectedDate >= String(leave.startDate || "") && selectedDate <= String(leave.endDate || "")).map((leave) => leave.uid).filter(Boolean));
+
+    const records = activeProfiles.map((profile) => {
+      const uid = profile.firebaseUid;
+      const attendanceRecord = uid ? attendanceByUid.get(uid) : null;
+      const checkInTime = attendanceRecord?.checkInAt || null;
+      const checkOutTime = attendanceRecord?.checkOutAt || null;
+      const state = attendanceDisplayState({ hasCheckedIn: Boolean(checkInTime), hasCheckedOut: Boolean(checkOutTime), selectedDate, today, nowMinutes: currentMinutes, deadlineMinutes, deadlineConfigured, onApprovedLeave: Boolean(uid && onLeave.has(uid)) });
+      return {
+        employeeId: String(profile.employeeId || profile.staffId || ""),
+        employeeName: String(profile.fullName || profile.name || profile.displayName || "Employee"),
+        department: String(profile.department || "—"),
+        attendanceStatus: state.attendanceStatus,
+        workingStatus: state.workingStatus,
+        checkInTime,
+        checkOutTime,
+      };
+    }).sort((a, b) => a.employeeName.localeCompare(b.employeeName));
+    return res.json({ success: true, date: selectedDate, deadlineConfigured, checkInDeadline: deadlineConfigured ? configuredDeadline : null, timeZone: safeTimeZone, summary: summarizeAttendanceRegister(records), records });
+  } catch (error) {
+    console.error("Attendance register load failed:", error);
+    return res.status(500).json({ success: false, message: "The attendance register could not be loaded." });
+  }
+});
 
 router.get("/:module", async (req, res) => {
   const module = req.params.module;
@@ -171,10 +261,9 @@ router.patch("/attendanceCorrectionRequests/:id", async (req, res) => {
 router.post("/leaveRequests", async (req, res) => {
   try {
     if (!can(req.principal.role, "leaveApply")) return res.status(403).json({ success: false, message: "Leave applications are not available to this account." });
-    const { startDate, endDate } = req.body || {};
-    const reason = String(req.body?.reason || "").trim();
-    const leaveType = String(req.body?.leaveType || "").trim();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(startDate || "")) || !/^\d{4}-\d{2}-\d{2}$/.test(String(endDate || "")) || endDate < startDate || !leaveType || reason.length < 5 || reason.length > 2000) return res.status(400).json({ success: false, message: "Enter a leave type, valid dates, and a reason." });
+    const { values, fieldErrors } = validateLeaveApplication(req.body);
+    if (Object.keys(fieldErrors).length) return res.status(400).json({ success: false, message: Object.values(fieldErrors)[0], fieldErrors });
+    const { startDate, endDate, reason, leaveType } = values;
     const ref = await firestore.collection("leaveRequests").add({ uid: req.firebaseUser.uid, employeeId: employeeId(req), leaveType, startDate, endDate, reason, status: "pending", createdAt: Timestamp.now(), updatedAt: Timestamp.now() });
     await logEmployeeActivity(req, "leave_submitted", ref.id);
     return res.status(201).json({ success: true, id: ref.id });
@@ -199,9 +288,18 @@ router.post("/employeeTasks", async (req, res) => {
   try {
     if (!can(req.principal.role, "tasksAssign")) return res.status(403).json({ success: false, message: "Only HR or Admin can assign tasks." });
     const title = String(req.body?.title || "").trim();
-    const assigneeUids = Array.isArray(req.body?.assigneeUids) ? [...new Set(req.body.assigneeUids.map(String))].slice(0, 100) : [];
+    const assigneeEmployeeIds = Array.isArray(req.body?.assigneeEmployeeIds) ? [...new Set(req.body.assigneeEmployeeIds.map(String))].slice(0, 100) : [];
+    const assigneeUids = [];
+    const employeeIdByUid = {};
+    for (const permanentId of assigneeEmployeeIds) {
+      const profile = await findEmployeeByPermanentId(permanentId);
+      if (profile && profile.data.active !== false && profile.data.isActive !== false) {
+        assigneeUids.push(profile.uid);
+        employeeIdByUid[profile.uid] = profile.employeeId;
+      }
+    }
     if (title.length < 3 || title.length > 160 || !assigneeUids.length) return res.status(400).json({ success: false, message: "Enter a task title and at least one assignee." });
-    const ref = await firestore.collection("employeeTasks").add({ title, description: String(req.body?.description || "").slice(0, 4000), deadline: String(req.body?.deadline || ""), priority: ["low", "normal", "high"].includes(req.body?.priority) ? req.body.priority : "normal", status: "open", progress: 0, assigneeUids, assignedBy: req.firebaseUser.uid, createdAt: Timestamp.now(), updatedAt: Timestamp.now() });
+    const ref = await firestore.collection("employeeTasks").add({ title, description: String(req.body?.description || "").slice(0, 4000), deadline: String(req.body?.deadline || ""), priority: ["low", "normal", "high"].includes(req.body?.priority) ? req.body.priority : "normal", status: "open", progress: 0, assigneeUids, assigneeEmployeeIds: Object.values(employeeIdByUid), assignedBy: req.firebaseUser.uid, createdAt: Timestamp.now(), updatedAt: Timestamp.now() });
     await firestore.collection("auditLogs").add({ actorUid: req.firebaseUser.uid, actorRole: req.principal.role.toLowerCase(), action: "task_assigned", targetId: ref.id, createdAt: Timestamp.now() });
     return res.status(201).json({ success: true, id: ref.id });
   } catch (error) { console.error(error); return res.status(500).json({ success: false, message: "Could not create the task." }); }
@@ -334,17 +432,13 @@ router.post("/employeeDocuments", async (req, res) => {
     if (!can(req.principal.role, "documentsOwn")) return res.status(403).json({ success: false, message: "Employee documents are not available to this account." });
     const storagePath = String(req.body?.storagePath || "");
     const name = String(req.body?.name || "").trim();
-    const targetUid = isManager(req.principal.role) ? String(req.body?.employeeUid || req.firebaseUser.uid) : req.firebaseUser.uid;
-    if (targetUid !== req.firebaseUser.uid && !isManager(req.principal.role)) return res.status(403).json({ success: false, message: "You can only upload documents to your own profile." });
-    let delegatedProfile = null;
-    if (targetUid !== req.firebaseUser.uid) {
-      const [employees, staff] = await Promise.all([firestore.collection("employees").where("firebaseUid", "==", targetUid).limit(1).get(), firestore.collection("staff").where("firebaseUid", "==", targetUid).limit(1).get()]);
-      if (employees.empty && staff.empty) return res.status(404).json({ success: false, message: "The employee account could not be found." });
-      delegatedProfile = (employees.docs[0] || staff.docs[0]).data();
-    }
-    const targetProfile = targetUid === req.firebaseUser.uid ? req.principal.data : null;
-    const targetEmployeeId = targetProfile?.employeeId || targetProfile?.staffId || delegatedProfile?.employeeId || delegatedProfile?.staffId || null;
-    if (!storagePath.startsWith(`employee-documents/${targetUid}/`) || name.length < 1 || name.length > 200) return res.status(400).json({ success: false, message: "Use the employee's private document folder and a valid name." });
+    const requestedEmployeeId = isManager(req.principal.role) ? String(req.body?.employeeId || "").trim() : "";
+    const delegatedProfile = requestedEmployeeId ? await findEmployeeByPermanentId(requestedEmployeeId) : null;
+    if (requestedEmployeeId && !delegatedProfile) return res.status(404).json({ success: false, message: "The employee Staff ID could not be found." });
+    const targetUid = delegatedProfile?.uid || req.firebaseUser.uid;
+    const targetEmployeeId = delegatedProfile?.employeeId || employeeId(req);
+    const storageIdentifier = delegatedProfile ? targetEmployeeId : req.firebaseUser.uid;
+    if (!storagePath.startsWith(`employee-documents/${storageIdentifier}/`) || name.length < 1 || name.length > 200) return res.status(400).json({ success: false, message: "Use the employee's private document folder and a valid name." });
     const ref = await firestore.collection("employeeDocuments").add({ uid: targetUid, employeeId: targetEmployeeId, uploadedBy: req.firebaseUser.uid, name, category: String(req.body?.category || "other").slice(0, 80), storagePath, createdAt: Timestamp.now() });
     await firestore.collection("auditLogs").add({ actorUid: req.firebaseUser.uid, actorRole: req.principal.role.toLowerCase(), action: "employee_document_uploaded", targetId: ref.id, createdAt: Timestamp.now() });
     return res.status(201).json({ success: true, id: ref.id });
@@ -354,10 +448,11 @@ router.post("/employeeDocuments", async (req, res) => {
 router.post("/performanceReviews", async (req, res) => {
   try {
     if (!can(req.principal.role, "performanceManage")) return res.status(403).json({ success: false, message: "Only HR or Admin can create performance reviews." });
-    const employeeUid = String(req.body?.employeeUid || "");
+    const targetProfile = await findEmployeeByPermanentId(req.body?.employeeId);
+    const employeeUid = targetProfile?.uid || "";
     const notes = String(req.body?.notes || "").trim();
     if (!employeeUid || notes.length < 5 || notes.length > 4000) return res.status(400).json({ success: false, message: "Choose an employee and enter review notes." });
-    const ref = await firestore.collection("performanceReviews").add({ employeeUid, employeeId: String(req.body?.employeeId || ""), employeeVisible: req.body?.employeeVisible === true, rating: Math.max(1, Math.min(5, Number(req.body?.rating || 3))), notes, createdBy: req.firebaseUser.uid, createdAt: Timestamp.now() });
+    const ref = await firestore.collection("performanceReviews").add({ employeeUid, employeeId: targetProfile.employeeId, employeeVisible: req.body?.employeeVisible === true, rating: Math.max(1, Math.min(5, Number(req.body?.rating || 3))), notes, createdBy: req.firebaseUser.uid, createdAt: Timestamp.now() });
     return res.status(201).json({ success: true, id: ref.id });
   } catch (error) { console.error(error); return res.status(500).json({ success: false, message: "Could not create the performance review." }); }
 });
@@ -365,11 +460,12 @@ router.post("/performanceReviews", async (req, res) => {
 router.post("/payroll", async (req, res) => {
   try {
     if (!can(req.principal.role, "financeWrite")) return res.status(403).json({ success: false, message: "Finance access is required." });
-    const employeeUid = String(req.body?.employeeUid || "");
+    const targetProfile = await findEmployeeByPermanentId(req.body?.employeeId);
+    const employeeUid = targetProfile?.uid || "";
     const period = String(req.body?.period || "").trim();
     const amount = Number(req.body?.amount);
     if (!employeeUid || period.length < 4 || !Number.isFinite(amount) || amount <= 0) return res.status(400).json({ success: false, message: "Enter an employee, pay period, and positive amount." });
-    const ref = await firestore.collection("payroll").add({ employeeUid, employeeId: String(req.body?.employeeId || ""), period, amount, currency: String(req.body?.currency || "INR").slice(0, 3).toUpperCase(), status: "pending", createdBy: req.firebaseUser.uid, createdAt: Timestamp.now(), updatedAt: Timestamp.now() });
+    const ref = await firestore.collection("payroll").add({ employeeUid, employeeId: targetProfile.employeeId, period, amount, currency: String(req.body?.currency || "INR").slice(0, 3).toUpperCase(), status: "pending", createdBy: req.firebaseUser.uid, createdAt: Timestamp.now(), updatedAt: Timestamp.now() });
     await firestore.collection("auditLogs").add({ actorUid: req.firebaseUser.uid, actorRole: req.principal.role.toLowerCase(), action: "payroll_record_created", targetId: ref.id, createdAt: Timestamp.now() });
     return res.status(201).json({ success: true, id: ref.id });
   } catch (error) { console.error(error); return res.status(500).json({ success: false, message: "Could not create payroll record." }); }

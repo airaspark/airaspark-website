@@ -90,7 +90,10 @@ async function authenticate(req, res, next) {
   if (!header?.startsWith("Bearer ")) return res.status(401).json({ success: false, message: "Authentication required." });
   try {
     if(process.env.REQUIRE_APPCHECK==="true"){const check=req.header("X-Firebase-AppCheck");if(!check)return res.status(401).json({success:false,message:"App Check token required."});await getAppCheck().verifyToken(check);}
-    req.firebaseUser = await auth.verifyIdToken(header.slice(7), true); return next();
+    req.firebaseUser = await auth.verifyIdToken(header.slice(7), true);
+    const principal = await resolvePrincipal(req.firebaseUser.uid);
+    if (principal.data?.mustChangePassword === true) return res.status(403).json({ success: false, code: "PASSWORD_CHANGE_REQUIRED", message: "Change your temporary password before accessing employee features." });
+    return next();
   } catch { return res.status(401).json({ success: false, message: "Invalid session or App Check token." }); }
 }
 
@@ -322,6 +325,8 @@ router.get("/staff", async (req, res) => {
 });
 
 router.post("/staff", async (req, res) => {
+  let newAuthUid = null;
+  let createdStaffRef = null;
   try {
     const { errors, values } = validateStaffInput(req.body);
     if (Object.keys(errors).length) return res.status(400).json({ success: false, message: Object.values(errors)[0], fieldErrors: errors });
@@ -329,27 +334,59 @@ router.post("/staff", async (req, res) => {
     const status = active ? "active" : "inactive";
     const now = new Date();
     const year = now.getUTCFullYear();
+    const normalizedEmail = email.trim().toLowerCase();
+    const [staffMatches, employeeMatches] = await Promise.all([
+      firestore.collection("staff").get(),
+      firestore.collection("employees").get(),
+    ]);
+    const duplicate = [...staffMatches.docs, ...employeeMatches.docs].some((record) => {
+      const data = record.data();
+      return String(data.email || data.authEmail || data.officialEmail || "").trim().toLowerCase() === normalizedEmail;
+    });
+    if (duplicate) return res.status(409).json({ success: false, message: "An employee profile already uses this official email. Find that Staff ID and use the secure password reset action if needed." });
+
+    try {
+      await auth.getUserByEmail(normalizedEmail);
+      return res.status(409).json({ success: false, message: "This official email is already attached to an account. Resolve the existing account before creating another employee." });
+    } catch (lookupError) {
+      if (lookupError?.code !== "auth/user-not-found") throw lookupError;
+    }
+
+    const temporaryPassword = `${randomBytes(24).toString("base64url")}aA1!`;
+    const authUser = await auth.createUser({ email: normalizedEmail, password: temporaryPassword, displayName: name, disabled: status !== "active" });
+    newAuthUid = authUser.uid;
     const staffDoc = firestore.collection("staff").doc();
+    createdStaffRef = staffDoc;
     const created = await firestore.runTransaction(async (transaction) => {
       const employeeId = await allocateEmployeeId(transaction, firestore, year, now);
       const staffId = employeeId;
       const record = {
-        employeeId, staffId, firebaseUid: null, name, email, phone,
+        employeeId, staffId, firebaseUid: authUser.uid, name, email: normalizedEmail, phone,
         department, joiningDate, referenceName,
-        active: status === "active", status, role: req.principal.role === "ADMIN" ? employeeRole : "STAFF", profileCompleted: false, googleLinked: false,
+        active: status === "active", status, role: req.principal.role === "ADMIN" ? employeeRole : "STAFF", profileCompleted: true, googleLinked: false,
+        mustChangePassword: true, credentialStatus: "temporary",
         createdAt: now, updatedAt: now, createdBy: req.firebaseUser.uid,
       };
       transaction.create(staffDoc, record);
       return { ...record, id: staffDoc.id };
     });
+    const accessRole = String(created.role || "STAFF").toLowerCase();
+    await auth.setCustomUserClaims(authUser.uid, { ...(authUser.customClaims || {}), role: accessRole, aeisRole: accessRole, aeisEntityId: created.employeeId, aeisLinked: true, employeeLogin: true });
+    await firestore.collection("users").doc(authUser.uid).set({ uid: authUser.uid, email: normalizedEmail, phone: phone || null, displayName: name, photoURL: null, role: accessRole, entityId: created.employeeId, isLinked: true, accountActive: active, mustChangePassword: true, credentialStatus: "temporary", createdAt: now, updatedAt: now, lastLoginAt: null }, { merge: true });
     try {
       await firestore.collection("activityLogs").add({ actorUid: req.firebaseUser.uid, actorRole: req.principal.role.toLowerCase(), action: "employee_created", targetId: created.staffId, targetCollection: "staff", metadata: { role: created.role }, createdAt: now });
     } catch (error) {
       console.error("Unable to write staff creation activity log:", error);
     }
     await writeAudit(req.firebaseUser.uid, req.principal.role, "employee_created", created.employeeId, "staff", { role: created.role, staffId: created.staffId });
-    return res.status(201).json({ success: true, staff: created });
+    return res.status(201).json({ success: true, staff: created, temporaryPassword });
   } catch (error) {
+    if (createdStaffRef) {
+      try { await createdStaffRef.delete(); } catch (rollbackError) { console.error("Staff profile rollback failed:", rollbackError); }
+    }
+    if (newAuthUid) {
+      try { await auth.deleteUser(newAuthUid); } catch (rollbackError) { console.error("Temporary Auth account rollback failed:", rollbackError); }
+    }
     console.error("Staff creation failed:", error);
     return res.status(500).json({ success: false, message: "Unable to create staff." });
   }
@@ -516,6 +553,56 @@ router.post("/:employeeId/login-credential/revoke", requireAdminQr, async (req, 
     await writeAudit(req.firebaseUser.uid, "ADMIN", "employee_qr_revoked", req.params.employeeId, "employees");
     return res.json({ success: true });
   } catch (error) { console.error(error); return res.status(500).json({ success: false, message: "Unable to revoke employee QR credential." }); }
+});
+
+router.post("/staff/:staffDocId/temporary-password", requireAdminQr, async (req, res) => {
+  try {
+    const sourceType = req.body?.sourceType === "employees" ? "employees" : "staff";
+    const profileRef = firestore.collection(sourceType).doc(req.params.staffDocId);
+    const snapshot = await profileRef.get();
+    if (!snapshot.exists) return res.status(404).json({ success: false, message: "Staff record not found." });
+    const staff = snapshot.data();
+    const email = String(staff.email || staff.authEmail || staff.officialEmail || "").trim().toLowerCase();
+    if (!email) return res.status(409).json({ success: false, message: "Add an official email before resetting this employee's password." });
+    const temporaryPassword = `${randomBytes(24).toString("base64url")}aA1!`;
+    let account;
+    if (staff.firebaseUid) {
+      account = await auth.getUser(staff.firebaseUid);
+      if ((account.email || "").trim().toLowerCase() !== email) return res.status(409).json({ success: false, message: "The linked Auth account does not match this employee's official email." });
+      await auth.updateUser(account.uid, { password: temporaryPassword, displayName: staff.name || staff.fullName || account.displayName, disabled: staff.active === false || staff.isActive === false || String(staff.status || "active").toLowerCase() !== "active" });
+    } else {
+      let existingAccount = null;
+      try {
+        existingAccount = await auth.getUserByEmail(email);
+      } catch (error) {
+        if (error?.code !== "auth/user-not-found") throw error;
+      }
+      if (existingAccount) {
+        const linkedPrincipal = await resolvePrincipal(existingAccount.uid);
+        if (linkedPrincipal.role !== "PENDING") return res.status(409).json({ success: false, message: "This email is already linked to another portal account." });
+        account = await auth.updateUser(existingAccount.uid, { password: temporaryPassword, displayName: staff.name || staff.fullName || existingAccount.displayName, disabled: staff.active === false || staff.isActive === false || String(staff.status || "active").toLowerCase() !== "active" });
+      } else account = await auth.createUser({ email, password: temporaryPassword, displayName: staff.name || staff.fullName || undefined, disabled: staff.active === false || staff.isActive === false || String(staff.status || "active").toLowerCase() !== "active" });
+    }
+    const role = String(staff.role || "STAFF").toLowerCase();
+    const employeeActive = staff.active !== false && staff.isActive !== false && String(staff.status || "active").toLowerCase() === "active";
+    const employeeId = String(staff.employeeId || staff.staffId || req.params.staffDocId);
+    await profileRef.update({ firebaseUid: account.uid, ...(sourceType === "staff" ? { profileCompleted: true } : {}), mustChangePassword: true, credentialStatus: "temporary", updatedAt: new Date() });
+    const currentAccount = await auth.getUser(account.uid);
+    await auth.setCustomUserClaims(account.uid, { ...(currentAccount.customClaims || {}), role, aeisRole: role, aeisEntityId: employeeId, aeisLinked: true, employeeLogin: true });
+    await firestore.collection("users").doc(account.uid).set({ uid: account.uid, email, phone: staff.phone || null, displayName: staff.name || staff.fullName || staff.referenceName || null, photoURL: staff.photo || staff.photoUrl || null, role, entityId: employeeId, isLinked: true, accountActive: employeeActive, mustChangePassword: true, credentialStatus: "temporary", updatedAt: new Date().toISOString() }, { merge: true });
+    await auth.revokeRefreshTokens(account.uid);
+    const sessions = await firestore.collection("employeeSessions").where("uid", "==", account.uid).get();
+    for (let offset = 0; offset < sessions.docs.length; offset += 450) {
+      const batch = firestore.batch();
+      for (const session of sessions.docs.slice(offset, offset + 450)) batch.update(session.ref, { status: "revoked", revokedAt: Timestamp.now(), revokedBy: req.firebaseUser.uid, revokeReason: "temporary_password_reset" });
+      await batch.commit();
+    }
+    await writeAudit(req.firebaseUser.uid, "ADMIN", "employee_temporary_password_reset", employeeId, sourceType, { uid: account.uid });
+    return res.json({ success: true, temporaryPassword });
+  } catch (error) {
+    console.error("Temporary employee password reset failed:", error);
+    return res.status(500).json({ success: false, message: "Unable to reset the employee password. Try again or contact support." });
+  }
 });
 
 router.get("/staff/:staffDocId/login-credential", requireAdminQr, async (req, res) => {

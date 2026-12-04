@@ -47,6 +47,7 @@ import AdminDashboard from "@/pages/admin/Dashboard";
 import PortalProfile from "@/pages/portal/Profile";
 import PortalSettings from "@/pages/portal/Settings";
 import ChangePassword from "@/pages/portal/ChangePassword";
+import SetNewPassword from "@/pages/portal/SetNewPassword";
 import PlaceholderPage from "@/pages/portal/PlaceholderPage";
 import ProjectDetails from "@/pages/admin/ProjectDetails";
 import Staff from "@/pages/admin/Staff";
@@ -98,6 +99,7 @@ const adminNav = [
   { label: "Customers", path: "/admin/customers", icon: FolderKanban },
 
   { label: "Staff", path: "/admin/staff", icon: FolderKanban },
+  { label: "Attendance", path: "/admin/attendance", icon: CalendarDays },
 
   {
     label: "Daily Reports",
@@ -185,6 +187,7 @@ export default function AppRoutes() {
       <Route path="/employee/authenticator" element={<ProtectedRoute allowedRoles={["admin", "staff", "employee", "hr", "finance", "marketing", "tech", "operations"]}><Authenticator /></ProtectedRoute>} />
       <Route path="/employee/history" element={<ProtectedRoute allowedRoles={["admin", "staff", "employee", "hr", "finance", "marketing", "tech", "operations"]}><EmployeeLoginHistory /></ProtectedRoute>} />
       <Route path="/employee/manage" element={<ProtectedRoute allowedRoles={["admin"]}><Navigate to="/admin/staff" replace /></ProtectedRoute>} />
+      <Route path="/employee/set-password" element={<ProtectedRoute allowedRoles={["staff", "employee", "hr", "finance", "marketing", "tech", "operations"]}><SetNewPassword /></ProtectedRoute>} />
       <Route path="/employee" element={<ProtectedRoute allowedRoles={["admin", "staff", "employee", "hr", "finance", "marketing", "tech", "operations"]}><EmployeeHome /></ProtectedRoute>} />
 
       {/* Role redirect hub */}
@@ -345,6 +348,7 @@ export default function AppRoutes() {
   <Route path="customers" element={<Customers />} />
   <Route path="customers/:id" element={<CustomerProfile />} />
   <Route path="staff" element={<Staff />} />
+  <Route path="attendance" element={<EmployeeWorkspace section="attendance" />} />
   <Route path="employees" element={<Navigate to="/admin/staff" replace />} />
   <Route path="authenticator" element={<Authenticator />} />
   <Route

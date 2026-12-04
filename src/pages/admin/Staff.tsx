@@ -222,6 +222,7 @@ export default function Staff() {
       <ViewStaffModal
         open={openViewModal}
         staff={viewStaff}
+        canResetPassword={isAdmin}
         onClose={() => {
           setOpenViewModal(false);
           setViewStaff(null);

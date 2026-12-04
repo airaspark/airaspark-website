@@ -41,6 +41,7 @@ async function requireFirebaseUser(req, res, next) {
 async function requireAdminOrFinance(req, res, next) {
   try {
     const principal = await resolvePrincipal(req.firebaseUser.uid);
+    if (principal.data?.mustChangePassword === true) return res.status(403).json({ success: false, message: "Change your temporary password before accessing documents." });
     if (["ADMIN", "FINANCE"].includes(principal.role)) { req.role = principal.role.toLowerCase(); return next(); }
 
     return res.status(403).json({

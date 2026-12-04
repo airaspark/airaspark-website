@@ -3,6 +3,7 @@ import { Lock } from "lucide-react";
 import { changeUserPassword } from "@/services/auth.service";
 import { useToast } from "@/hooks/useToast";
 import Breadcrumb from "@/components/ui/Breadcrumb";
+import { validateStrongPassword } from "../../../shared/passwordPolicy.js";
 
 export default function ChangePassword() {
   const toast = useToast();
@@ -17,8 +18,9 @@ export default function ChangePassword() {
       toast.error("New passwords do not match");
       return;
     }
-    if (newPassword.length < 8) {
-      toast.error("Password must be at least 8 characters");
+    const passwordError = validateStrongPassword(newPassword);
+    if (passwordError) {
+      toast.error(passwordError);
       return;
     }
     setSubmitting(true);
@@ -68,7 +70,7 @@ export default function ChangePassword() {
           <input
             type="password"
             required
-            minLength={8}
+            minLength={12}
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
             className="portal-input"

@@ -93,7 +93,7 @@ test("Create Staff uses a synchronous submission lock and always clears loading 
 test("server persists validated department/date and keeps permanent identity plus STAFF role in Firestore transaction", async () => {
   const api = await readFile(new URL("../server/api/employees.js", import.meta.url), "utf8");
   assert.match(api, /const \{ errors, values \} = validateStaffInput\(req\.body\)/);
-  assert.match(api, /employeeId, staffId, firebaseUid: null, name, email, phone,[\s\S]*department, joiningDate, referenceName,[\s\S]*role: req\.principal\.role === "ADMIN" \? employeeRole : "STAFF"/);
+  assert.match(api, /employeeId, staffId, firebaseUid: authUser\.uid, name, email: normalizedEmail, phone,[\s\S]*department, joiningDate, referenceName,[\s\S]*role: req\.principal\.role === "ADMIN" \? employeeRole : "STAFF"/);
   assert.match(api, /transaction\.create\(staffDoc, record\)/);
   assert.match(api, /employeeRole, joiningDate, referenceName, active/);
 });

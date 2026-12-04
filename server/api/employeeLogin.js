@@ -23,7 +23,7 @@ async function rateLimit(key, maximum, windowMs) {
 
 async function userFromToken(req, res, next) {
   const bearer = req.header("Authorization"); if (!bearer?.startsWith("Bearer ")) return res.status(401).json({ success:false, message:"Sign in to continue." });
-  try { req.firebaseUser = await auth.verifyIdToken(bearer.slice(7), true); return next(); }
+  try { req.firebaseUser = await auth.verifyIdToken(bearer.slice(7), true); const principal = await resolvePrincipal(req.firebaseUser.uid); if (principal.data?.mustChangePassword === true) return res.status(403).json({ success:false, code:"PASSWORD_CHANGE_REQUIRED", message:"Change your temporary password before accessing employee features." }); return next(); }
   catch { return res.status(401).json({ success:false, message:"Your sign-in session is invalid or expired." }); }
 }
 
@@ -31,7 +31,7 @@ async function requireEmployeeSession(req,res,next){try{const id=req.firebaseUse
 
 async function activeEmployee(uid) {
   const principal = await resolvePrincipal(uid);
-  if (!["ADMIN", "HR", "FINANCE", "MARKETING", "TECH", "OPERATIONS", "STAFF"].includes(principal.role) || !principal.data) return null;
+  if (principal.data?.mustChangePassword === true || !["ADMIN", "HR", "FINANCE", "MARKETING", "TECH", "OPERATIONS", "STAFF"].includes(principal.role) || !principal.data) return null;
   const employeeId = principal.data.employeeId || principal.data.staffId || principal.data.adminId;
   if (!employeeId) return null;
   return { id: principal.recordId, ...principal.data, employeeId, sourceType: principal.source };

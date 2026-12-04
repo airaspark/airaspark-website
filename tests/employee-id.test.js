@@ -100,7 +100,9 @@ test("both backend creation paths allocate from the shared counter transaction",
   assert.equal((api.match(/allocateEmployeeId\(transaction, firestore, year, now\)/g) || []).length, 2);
   const staffCreate = api.slice(api.indexOf('router.post("/staff"'), api.indexOf('router.patch("/staff/:staffDocId"'));
   const employeeCreate = api.slice(api.indexOf('router.post("/"'), api.indexOf('router.patch("/:employeeId"'));
-  assert.match(staffCreate, /firestore\.runTransaction[\s\S]*allocateEmployeeId[\s\S]*employeeId, staffId, firebaseUid: null/);
+  assert.match(staffCreate, /randomBytes\(24\)/);
+  assert.match(staffCreate, /firestore\.runTransaction[\s\S]*allocateEmployeeId[\s\S]*employeeId, staffId, firebaseUid: authUser\.uid/);
+  assert.match(staffCreate, /mustChangePassword: true, credentialStatus: "temporary"/);
   assert.match(employeeCreate, /firestore\.runTransaction[\s\S]*allocateEmployeeId[\s\S]*employeeId, firebaseUid: null/);
   assert.match(allocator, /transaction\.get\(staff\.where\("staffId", "==", employeeId\)/);
   assert.match(allocator, /transaction\.get\(employees\.where\("employeeId", "==", employeeId\)/);

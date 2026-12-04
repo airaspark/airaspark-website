@@ -169,15 +169,14 @@ export async function signInWithPortalId(
   }
 
   if (!body.success || !body.customToken) {
-    throw new Error(body.message || 'Invalid login response');
+    if (!(body.success && typeof body.email === "string" && body.requiresMfa === true)) throw new Error(body.message || 'Login failed');
   }
 
   await setAuthPersistence(rememberMe);
 
-  const result = await signInWithCustomToken(auth, body.customToken);
-  console.log("Firebase UID:", result.user.uid);
-console.log("Firebase Email:", result.user.email);
-console.log("Authenticated:", !!result.user);
+  const result = body.customToken
+    ? await signInWithCustomToken(auth, body.customToken)
+    : await signInWithEmailAndPassword(auth, body.email, password);
 
   // Now create/update local user profile
   return upsertUserFromAuth(result.user.uid, {
@@ -222,6 +221,23 @@ export async function changeUserPassword(
   const credential = EmailAuthProvider.credential(user.email, currentPassword);
   await reauthenticateWithCredential(user, credential);
   await updatePassword(user, newPassword);
+  await recordPasswordChangeMetadata();
+}
+
+async function recordPasswordChangeMetadata(): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new Error("Sign in again to continue.");
+  const response = await fetch("/api/auth/password/changed", { method: "POST", headers: { Authorization: `Bearer ${await user.getIdToken()}` } });
+  const result = await response.json();
+  if (!response.ok || !result.success) throw new Error(result.message || "Password changed, but account metadata could not be updated.");
+}
+
+export async function completeRequiredPasswordChange(newPassword: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new Error("Sign in again to continue.");
+  const response = await fetch("/api/auth/password/complete", { method: "POST", headers: { Authorization: `Bearer ${await user.getIdToken()}`, "Content-Type": "application/json" }, body: JSON.stringify({ newPassword }) });
+  const result = await response.json();
+  if (!response.ok || !result.success) throw new Error(result.message || "Could not update the temporary password.");
 }
 
 export async function signOut(): Promise<void> {

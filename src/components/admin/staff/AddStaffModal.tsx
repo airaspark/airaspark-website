@@ -51,17 +51,15 @@ export default function AddStaffModal({ open, onClose, onCreated, canManageQr = 
         name: String(form.name || "").replace(/[\u200B-\u200D\uFEFF]/g, "").trim(),
         email: String(form.email || "").trim(),
         referenceName: String(form.referenceName || "").trim(),
+        role: created.role || (canAssignRoles ? form.employeeRole as StaffLoginQrTarget["role"] : "STAFF"),
+        temporaryPassword: created.temporaryPassword,
         active: form.status === "Active",
         sourceType: "staff",
       };
 
       setForm({ ...emptyForm });
       onCreated?.();
-      if (canManageQr) {
-        setCreatedStaff(staffTarget);
-      } else {
-        setSuccessEmployeeId(employeeId);
-      }
+      setCreatedStaff(staffTarget);
     } catch (error) {
       const cause = error as Error & { fieldErrors?: Partial<Record<keyof StaffFormInput, string>> };
       if (cause.fieldErrors) setErrors(cause.fieldErrors);
@@ -74,7 +72,7 @@ export default function AddStaffModal({ open, onClose, onCreated, canManageQr = 
 
   if (!open) return null;
   if (createdStaff) {
-    return <StaffLoginQrModal open staff={createdStaff} autoGenerate={createdStaff.active && canManageQr} onClose={() => { setCreatedStaff(null); onClose(); }} />;
+    return <StaffLoginQrModal open staff={createdStaff} autoGenerate={createdStaff.active && canManageQr} canManageQr={canManageQr} onClose={() => { setCreatedStaff(null); onClose(); }} />;
   }
 
   const fieldError = (field: keyof StaffFormInput) => errors[field]

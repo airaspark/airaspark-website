@@ -28,6 +28,8 @@ async function requireFirebaseUser(req, res, next) {
 
   try {
     req.firebaseUser = await auth.verifyIdToken(header.substring("Bearer ".length), true);
+    const principal = await resolvePrincipal(req.firebaseUser.uid);
+    if (principal.data?.mustChangePassword === true) return sendError(res, 403, "Change your temporary password before accessing dashboards.");
 
     next();
   } catch (error) {

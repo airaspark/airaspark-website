@@ -11,6 +11,7 @@ router.get("/:role", async (req, res) => {
     if (!header?.startsWith("Bearer ")) return res.status(401).json({ success: false, message: "Authentication is required." });
     const token = await auth.verifyIdToken(header.slice(7), true);
     const principal = await resolvePrincipal(token.uid);
+    if (principal.data?.mustChangePassword === true) return res.status(403).json({ success: false, code: "PASSWORD_CHANGE_REQUIRED", message: "Change your temporary password before accessing dashboards." });
     const requested = String(req.params.role).toUpperCase();
     if (requested !== principal.role && principal.role !== "ADMIN") return res.status(403).json({ success: false, message: "This dashboard is not available to your account." });
 

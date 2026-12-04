@@ -32,9 +32,8 @@ function mapProjectDoc(
 
     assignedStaffIds:
       (data.assignedStaffIds as string[]) ?? [],
-   status: data.status as Project["status"],
 
-    
+    status: data.status as Project["status"],
 
     priority: data.priority as Project["priority"],
 
@@ -46,16 +45,40 @@ function mapProjectDoc(
 
     paidAmount: (data.paidAmount as number) ?? 0,
 
+    /*
+     * Currency support:
+     *
+     * New projects:
+     *   "INR" or "USD"
+     *
+     * Existing projects:
+     *   If currency does not exist in Firestore,
+     *   safely treat them as INR.
+     */
+    currency:
+      data.currency === "USD"
+        ? "USD"
+        : "INR",
+
     startDate: data.startDate as string,
 
     deadline: data.deadline as string,
 
-    paymentPlan: (data.paymentPlan as Project["paymentPlan"]) ?? "30_40_30",
-    milestonePercentages: (data.milestonePercentages as number[]) ?? [30, 40, 30],
+    paymentPlan:
+      (data.paymentPlan as Project["paymentPlan"]) ??
+      "30_40_30",
 
-    createdAt: timestampToIso(data.createdAt as never),
+    milestonePercentages:
+      (data.milestonePercentages as number[]) ??
+      [30, 40, 30],
 
-    updatedAt: timestampToIso(data.updatedAt as never),
+    createdAt: timestampToIso(
+      data.createdAt as never
+    ),
+
+    updatedAt: timestampToIso(
+      data.updatedAt as never
+    ),
   };
 }
 

@@ -5,6 +5,7 @@ import { Timestamp } from 'firebase-admin/firestore';
 import { getAppCheck } from 'firebase-admin/app-check';
 import { auth, firestore } from '../firebaseAdmin.js';
 import { normalizeEmployeeRole } from '../../shared/aeisPermissions.js';
+import { validateStrongPassword } from '../../shared/passwordPolicy.js';
 import { resolvePrincipal } from '../utils/authorization.js';
 
 const router = express.Router();
@@ -53,7 +54,9 @@ router.post('/profile', async (req, res) => {
       role: principal.role.toLowerCase(),
       entityId: data.employeeId || data.staffId || data.adminId || data.customerId || null,
       isLinked: principal.role !== 'PENDING',
-      accountActive: principal.role !== 'PENDING',
+      accountActive: principal.role !== 'PENDING' && data.active !== false && data.isActive !== false && String(data.status || 'active').toLowerCase() === 'active',
+      mustChangePassword: principal.data?.mustChangePassword === true,
+      credentialStatus: principal.data?.credentialStatus || null,
       createdAt,
       updatedAt: new Date().toISOString(),
       lastLoginAt: new Date().toISOString(),
@@ -67,6 +70,48 @@ router.post('/profile', async (req, res) => {
   } catch (error) {
     console.error('Trusted profile sync failed:', error);
     return res.status(401).json({ success: false, message: 'Could not verify the account role.' });
+  }
+});
+
+router.post('/password/complete', async (req, res) => {
+  try {
+    const header = req.header('Authorization');
+    if (!header?.startsWith('Bearer ')) return res.status(401).json({ success: false, message: 'Sign in again to continue.' });
+    const token = await auth.verifyIdToken(header.slice(7), true);
+    if (!token.auth_time || Date.now() / 1000 - Number(token.auth_time) > 10 * 60) return res.status(403).json({ success: false, message: 'Sign in again before changing your temporary password.' });
+    const principal = await resolvePrincipal(token.uid);
+    const employeeRoles = new Set(['HR', 'FINANCE', 'MARKETING', 'TECH', 'OPERATIONS', 'STAFF']);
+    if (!principal.data || !employeeRoles.has(principal.role) || principal.data.mustChangePassword !== true) return res.status(403).json({ success: false, message: 'A pending employee password change is not available for this account.' });
+    const newPassword = String(req.body?.newPassword || '');
+    const passwordError = validateStrongPassword(newPassword);
+    if (passwordError) return res.status(400).json({ success: false, message: passwordError });
+
+    await auth.updateUser(token.uid, { password: newPassword });
+    const changedAt = new Date();
+    await firestore.collection(principal.source).doc(principal.recordId).update({ mustChangePassword: false, credentialStatus: 'active', passwordChangedAt: changedAt, updatedAt: changedAt });
+    await firestore.collection('users').doc(token.uid).set({ mustChangePassword: false, credentialStatus: 'active', passwordChangedAt: changedAt.toISOString(), updatedAt: changedAt.toISOString() }, { merge: true });
+    await firestore.collection('auditLogs').add({ actorUid: token.uid, actorRole: principal.role.toLowerCase(), action: 'employee_temporary_password_changed', targetId: principal.data.employeeId || principal.data.staffId || principal.recordId, createdAt: Timestamp.fromDate(changedAt) });
+    return res.json({ success: true });
+  } catch (error) {
+    console.error('Required password update failed:', error);
+    return res.status(500).json({ success: false, message: 'Could not save the new password. Please retry.' });
+  }
+});
+
+router.post('/password/changed', async (req, res) => {
+  try {
+    const header = req.header('Authorization');
+    if (!header?.startsWith('Bearer ')) return res.status(401).json({ success: false, message: 'Sign in again to continue.' });
+    const token = await auth.verifyIdToken(header.slice(7), true);
+    const principal = await resolvePrincipal(token.uid);
+    if (!principal.data || principal.data.mustChangePassword === true || !['ADMIN', 'HR', 'FINANCE', 'MARKETING', 'TECH', 'OPERATIONS', 'STAFF', 'CUSTOMER'].includes(principal.role)) return res.status(403).json({ success: false, message: 'Password change metadata cannot be updated for this account.' });
+    const changedAt = new Date();
+    await firestore.collection(principal.source).doc(principal.recordId).update({ passwordChangedAt: changedAt, updatedAt: changedAt });
+    await firestore.collection('users').doc(token.uid).set({ passwordChangedAt: changedAt.toISOString(), updatedAt: changedAt.toISOString() }, { merge: true });
+    return res.json({ success: true });
+  } catch (error) {
+    console.error('Password metadata update failed:', error);
+    return res.status(500).json({ success: false, message: 'Password changed, but account metadata could not be updated.' });
   }
 });
 
@@ -129,7 +174,58 @@ router.post('/login', async (req, res) => {
       collectionName = 'customers';
       idField = 'customerId';
     } else {
-      return res.status(400).json({ success: false, message: 'Invalid Portal ID format' });
+      return res.status(401).json({ success: false, message: 'Staff ID or password is incorrect.' });
+    }
+
+    if (collectionName === 'staff') {
+      const genericFailure = () => res.status(401).json({ success: false, message: 'Staff ID or password is incorrect.' });
+      if (!/^STF-[A-Z0-9-]{1,32}$/.test(loginId) || typeof password !== 'string' || !password) return genericFailure();
+      const [byStaffId, byEmployeeId, byLegacyEmployeeId] = await Promise.all([
+        firestore.collection('staff').where('staffId', '==', loginId).limit(2).get(),
+        firestore.collection('staff').where('employeeId', '==', loginId).limit(2).get(),
+        firestore.collection('employees').where('employeeId', '==', loginId).limit(2).get(),
+        firestore.collection('employees').where('staffId', '==', loginId).limit(2).get(),
+      ]);
+      const matches = [...byStaffId.docs, ...byEmployeeId.docs, ...byLegacyEmployeeId.docs];
+      const unique = [...new Map(matches.map((item) => [item.ref.path, item])).values()];
+      if (unique.length !== 1) return genericFailure();
+      const profileDoc = unique[0];
+      const data = profileDoc.data();
+      if (data.active === false || data.isActive === false || String(data.status || 'active').toLowerCase() !== 'active') return genericFailure();
+      const email = String(data.email || data.authEmail || data.officialEmail || '').trim().toLowerCase();
+      const apiKey = process.env.FIREBASE_WEB_API_KEY || process.env.VITE_FIREBASE_API_KEY;
+      if (!email || !apiKey) return res.status(503).json({ success: false, message: 'Staff ID sign-in is temporarily unavailable.' });
+
+      try {
+        const firebaseResponse = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(apiKey)}`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, password, returnSecureToken: true }),
+        });
+        const firebaseBody = await firebaseResponse.json();
+        const firebaseError = String(firebaseBody?.error?.message || '');
+        const mfaPending = !firebaseResponse.ok && (firebaseError.includes('MFA') || Boolean(firebaseBody?.mfaPendingCredential));
+        if (!firebaseResponse.ok && !mfaPending) return genericFailure();
+        const uid = firebaseBody.localId || (await auth.getUserByEmail(email)).uid;
+        if (String(firebaseBody.email || email).trim().toLowerCase() !== email) return genericFailure();
+        if (data.firebaseUid && data.firebaseUid !== uid) return genericFailure();
+        const account = await auth.getUser(uid);
+        if (account.disabled || (account.email || '').trim().toLowerCase() !== email) return genericFailure();
+        if (data.firebaseUid !== uid) {
+          const linked = await Promise.all([
+            firestore.collection('staff').where('firebaseUid', '==', uid).limit(2).get(),
+            firestore.collection('employees').where('firebaseUid', '==', uid).limit(2).get(),
+            firestore.collection('admins').where('firebaseUid', '==', uid).limit(2).get(),
+          ]);
+          if (linked.some((snapshot) => snapshot.docs.some((item) => item.id !== profileDoc.id))) return genericFailure();
+          await profileDoc.ref.update({ firebaseUid: uid, updatedAt: new Date() });
+        }
+        const needsSdkMfa = mfaPending || Boolean(account.multiFactor?.enrolledFactors?.length);
+        if (needsSdkMfa) return res.json({ success: true, email, requiresMfa: true });
+        const customToken = await auth.createCustomToken(uid);
+        return res.json({ success: true, customToken, requiresMfa: false });
+      } catch {
+        return genericFailure();
+      }
     }
 
     const q = firestore.collection(collectionName).where(idField, '==', loginId).limit(1);

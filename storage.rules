@@ -8,6 +8,7 @@ service firebase.storage {
         && request.auth.token.aeisLinked == true
         && firestore.exists(/databases/(default)/documents/users/$(request.auth.uid))
         && firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.isLinked == true
+        && firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.mustChangePassword != true
         && firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.accountActive != false;
     }
 
@@ -90,7 +91,7 @@ service firebase.storage {
     }
 
     match /employee-documents/{uid}/{allPaths=**} {
-      allow read, write: if isAdmin() || isHR() || (isAuthenticated() && request.auth.uid == uid);
+      allow read, write: if isAdmin() || isHR() || (isAuthenticated() && (request.auth.uid == uid || getUserData().entityId == uid || getUserData().employeeId == uid || getUserData().staffId == uid));
     }
 
     match /project-documents/{projectId}/{allPaths=**} {
