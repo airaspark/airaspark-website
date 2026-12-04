@@ -22,6 +22,7 @@ import {
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/useToast";
 import { ROLE_DASHBOARD_PATHS } from "@/utils/constants";
+import { roleSafeDestination } from "@/utils/roleSafeDestination.js";
 import { emptyTotpDigits, enterTotpDigit, isFirebaseTotpChallenge, pasteTotpCode, totpBackspaceFocus } from "@/utils/totpCode";
 import LoadingScreen from "@/components/ui/LoadingScreen";
 
@@ -60,15 +61,13 @@ export default function Login() {
     if (!initialized || loading) return;
 
     if (user && user.role !== "pending") {
-      const dest =
-        from ??
-        ROLE_DASHBOARD_PATHS[user.role as keyof typeof ROLE_DASHBOARD_PATHS];
+      const dest = roleSafeDestination(user.role, from, ROLE_DASHBOARD_PATHS);
       navigate(dest, { replace: true });
       return;
     }
 
     if (user && user.role === "pending") {
-      navigate(from ?? "/link-account", { replace: true });
+      navigate(roleSafeDestination(user.role, from, ROLE_DASHBOARD_PATHS), { replace: true });
     }
   }, [user, initialized, loading, from, navigate]);
 
@@ -85,10 +84,7 @@ export default function Login() {
   }
 
   function redirectAfterLogin(role: string) {
-    const dest =
-      from ??
-      ROLE_DASHBOARD_PATHS[role as keyof typeof ROLE_DASHBOARD_PATHS] ??
-      "/portal";
+    const dest = roleSafeDestination(role, from, ROLE_DASHBOARD_PATHS);
     navigate(dest, { replace: true });
   }
 
@@ -128,11 +124,7 @@ export default function Login() {
       const profile = await signInWithGoogle(rememberMe);
       await refreshProfile();
       toast.success("Signed in with Google");
-      if (profile.role === "pending") {
-        navigate(from ?? "/link-account", { replace: true });
-      } else {
-        redirectAfterLogin(profile.role);
-      }
+      redirectAfterLogin(profile.role);
     } catch (err) {
       if (beginTotpChallenge(err)) return;
       toast.error(err instanceof Error ? err.message : "Google sign-in failed");
