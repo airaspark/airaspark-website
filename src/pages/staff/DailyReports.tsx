@@ -3,11 +3,37 @@ import Breadcrumb from "@/components/ui/Breadcrumb";
 import { FileText, Clock, Target, AlertTriangle, Calendar } from "lucide-react";
 import { useAuthContext } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/useToast";
-import {
-  createDailyReport,
-  getTodayReport,
-} from "@/services/dailyReport.service";
-import type { CreateDailyReport, DailyReport } from "@/types/dailyReport";
+import { auth } from "@/firebase";
+
+interface StaffReport {
+  id: string;
+  work: string;
+  hoursWorked: number | null;
+  workStatus?: "Completed" | "In Progress" | "Pending";
+  status: "Completed" | "In Progress" | "Pending";
+  achievement: string;
+  problems: string;
+  tomorrowPlan: string;
+  reportDate: string;
+  createdAt?: { _seconds?: number; seconds?: number } | string;
+}
+
+async function loadStaffReports(): Promise<StaffReport[]> {
+  const user = auth.currentUser;
+  if (!user) throw new Error("Sign in to view your reports.");
+  const response = await fetch("/api/employee-modules/dailyReports", { headers: { Authorization: `Bearer ${await user.getIdToken()}` } });
+  const result = await response.json();
+  if (!response.ok || !result.success) throw new Error(result.message || "Failed to load your reports.");
+  return result.records as StaffReport[];
+}
+
+async function submitStaffReport(payload: Record<string, unknown>) {
+  const user = auth.currentUser;
+  if (!user) throw new Error("Sign in before submitting a report.");
+  const response = await fetch("/api/employee-modules/dailyReports", { method: "POST", headers: { Authorization: `Bearer ${await user.getIdToken()}`, "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+  const result = await response.json();
+  if (!response.ok || !result.success) throw new Error(result.message || "Failed to submit report.");
+}
 
 export default function DailyReports() {
   const { user } = useAuthContext();
@@ -22,7 +48,8 @@ export default function DailyReports() {
 
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
-  const [todayReport, setTodayReport] = useState<DailyReport | null>(null);
+  const [todayReport, setTodayReport] = useState<StaffReport | null>(null);
+  const [reportHistory, setReportHistory] = useState<StaffReport[]>([]);
 
   useEffect(() => {
     let mounted = true;
@@ -34,14 +61,17 @@ export default function DailyReports() {
       }
 
       try {
-        const report = await getTodayReport(user.uid);
+        const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+        const reports = await loadStaffReports();
+        const report = reports.find((item) => item.reportDate === today) || null;
         if (!mounted) return;
+        setReportHistory(reports);
 
         if (report) {
           setTodayReport(report);
           setWork(report.work || "");
           setHoursWorked(report.hoursWorked ?? "");
-          setStatus(report.status);
+          setStatus(report.workStatus || "Completed");
           setAchievement(report.achievement || "");
           setProblems(report.problems || "");
           setTomorrowPlan((report as any).tomorrowPlan || "");
@@ -67,32 +97,24 @@ export default function DailyReports() {
     // Prevent duplicate submission by checking again
     setSubmitting(true);
     try {
-      const existing = await getTodayReport(user.uid);
+      const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+      const existing = (await loadStaffReports()).find((item) => item.reportDate === today) || null;
       if (existing) {
         setTodayReport(existing);
         toast.info("You have already submitted today's report.");
         return;
       }
 
-      const payload: CreateDailyReport = {
-        staffId: user.uid,
-        staffName: user.displayName || user.email || "Unknown",
-        work,
-        hoursWorked: Number(hoursWorked) || 0,
-        status,
-        achievement,
-        problems,
-        tomorrowPlan,
-      };
-
-      await createDailyReport(payload);
+      await submitStaffReport({ work, hoursWorked: Number(hoursWorked) || 0, status, achievement, problems, tomorrowPlan });
 
       toast.success("Daily report submitted.");
-      const report = await getTodayReport(user.uid);
+      const reports = await loadStaffReports();
+      setReportHistory(reports);
+      const report = reports.find((item) => item.reportDate === today) || null;
       setTodayReport(report);
     } catch (err) {
       console.error(err);
-      toast.error("Failed to submit report.");
+      toast.error(err instanceof Error ? err.message : "Failed to submit report.");
     } finally {
       setSubmitting(false);
     }
@@ -247,6 +269,15 @@ export default function DailyReports() {
         )}
 
       </div>
+
+      <section className="rounded-3xl border border-gray-800 bg-gray-900 p-6 sm:p-8">
+        <h2 className="mb-5 text-xl font-semibold text-white">Your submission history</h2>
+        {loading ? <p className="text-gray-400">Loading report history…</p> : reportHistory.length === 0 ? <p className="text-gray-400">No reports submitted yet.</p> : <div className="space-y-3">{reportHistory.map((report) => {
+          const seconds = typeof report.createdAt === "object" && report.createdAt ? report.createdAt._seconds || report.createdAt.seconds : undefined;
+          const createdAt = seconds ? new Date(seconds * 1000).toLocaleString() : report.reportDate || "Date unavailable";
+          return <article key={report.id} className="rounded-xl border border-gray-800 bg-gray-950/50 p-4"><div className="flex flex-wrap items-center justify-between gap-2"><p className="font-medium text-white">{createdAt}</p><span className="text-sm text-cyan-300">{report.workStatus || report.status}</span></div><p className="mt-2 whitespace-pre-wrap text-sm text-gray-300">{report.work}</p>{Boolean(report.achievement) && <p className="mt-2 text-sm text-gray-400">Achievement: {report.achievement}</p>}{Boolean(report.problems) && <p className="mt-1 text-sm text-gray-400">Challenges: {report.problems}</p>}</article>;
+        })}</div>}
+      </section>
 
     </div>
   );

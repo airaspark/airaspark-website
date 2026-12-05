@@ -19,7 +19,7 @@ router.use(async (req, res, next) => {
     req.firebaseUser = await auth.verifyIdToken(header.slice(7), true);
     req.principal = await resolvePrincipal(req.firebaseUser.uid);
     if (req.principal.data?.mustChangePassword === true) return res.status(403).json({ success: false, code: "PASSWORD_CHANGE_REQUIRED", message: "Change your temporary password before accessing employee features." });
-    if (!employeeRoles.has(req.principal.role) && !(req.principal.role === "CUSTOMER" && req.path.startsWith("/customerQueries"))) return res.status(403).json({ success: false, message: "An active account is required." });
+    if (!employeeRoles.has(req.principal.role) && !(req.principal.role === "CUSTOMER" && (req.path.startsWith("/customerQueries") || req.path.startsWith("/customerDailyReports")))) return res.status(403).json({ success: false, message: "An active account is required." });
     return next();
   } catch (error) {
     console.error("Employee module authentication failed:", error);
@@ -49,7 +49,8 @@ async function logEmployeeActivity(req, action, targetId, targetEmployeeId = emp
 }
 
 function canReadOwn(module, req, data) {
-  if (data.uid !== req.firebaseUser.uid) return false;
+  const ownsRecord = data.uid === req.firebaseUser.uid || (module === "dailyReports" && !data.uid && data.staffId === req.firebaseUser.uid);
+  if (!ownsRecord) return false;
   const permission = {
     attendance: "attendanceOwn", attendanceCorrectionRequests: "attendanceOwn", leaveRequests: "leaveApply",
     employeeTasks: "tasksOwn", dailyReports: "workReportsOwn", employeeQueries: "queriesSubmit",
@@ -64,7 +65,7 @@ function canReadModule(module, req, data) {
   if (module === "attendanceCorrectionRequests") return can(role, "attendanceManage") || canReadOwn(module, req, data);
   if (module === "leaveRequests") return can(role, "leaveManage") || canReadOwn(module, req, data);
   if (module === "employeeTasks") return can(role, "tasksAssign") || (can(role, "tasksOwn") && Array.isArray(data.assigneeUids) && data.assigneeUids.includes(req.firebaseUser.uid));
-  if (module === "dailyReports") return can(role, "workReportsRead") || canReadOwn(module, req, data);
+  if (module === "dailyReports") return role === "ADMIN" || (role === "STAFF" && canReadOwn(module, req, data));
   if (module === "employeeQueries") return can(role, "queriesManage") || canReadOwn(module, req, data);
   if (module === "customerQueries") return can(role, "queriesManage") || (role === "CUSTOMER" && data.customerUid === req.firebaseUser.uid);
   if (module === "employeeDocuments") return can(role, "documentsManage") || canReadOwn(module, req, data);
@@ -78,6 +79,43 @@ function canReadModule(module, req, data) {
   }
   return false;
 }
+
+// Customer reports use a separate collection so customer updates can never be
+// returned by the employee dailyReports endpoint.
+router.get("/customerDailyReports", async (req, res) => {
+  try {
+    const manager = isManager(req.principal.role);
+    if (!manager && req.principal.role !== "CUSTOMER") return res.status(403).json({ success: false, message: "Customer reports are not available to this account." });
+    const snapshot = await firestore.collection("customerDailyReports").get();
+    const records = snapshot.docs
+      .filter((doc) => manager || doc.data().customerUid === req.firebaseUser.uid)
+      .map((doc) => ({ id: doc.id, ...doc.data() }))
+      .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+    return res.json({ success: true, records });
+  } catch (error) {
+    console.error("Customer report read failed:", error);
+    return res.status(500).json({ success: false, message: "Customer reports could not be loaded." });
+  }
+});
+
+router.post("/customerDailyReports", async (req, res) => {
+  try {
+    if (req.principal.role !== "CUSTOMER") return res.status(403).json({ success: false, message: "Only a signed-in customer can submit a customer report." });
+    const projectId = String(req.body?.projectId || "").trim();
+    const description = String(req.body?.description || "").trim();
+    if (!projectId || description.length < 10 || description.length > 5000) return res.status(400).json({ success: false, message: "Select a project and enter an update between 10 and 5000 characters." });
+    const customerId = String(req.principal.data?.customerId || "");
+    if (!customerId) return res.status(403).json({ success: false, message: "A linked customer account is required." });
+    const projectSnap = await firestore.collection("projects").doc(projectId).get();
+    if (!projectSnap.exists || String(projectSnap.data().customerId || "") !== customerId) return res.status(404).json({ success: false, message: "That project is not available to this account." });
+    const now = Timestamp.now();
+    const ref = await firestore.collection("customerDailyReports").add({ customerUid: req.firebaseUser.uid, customerId, projectId, projectTitle: String(projectSnap.data().title || projectSnap.data().projectName || "Project").slice(0, 200), description, status: "submitted", createdAt: now, updatedAt: now });
+    return res.status(201).json({ success: true, id: ref.id });
+  } catch (error) {
+    console.error("Customer report submission failed:", error);
+    return res.status(500).json({ success: false, message: "Could not submit your project update." });
+  }
+});
 
 function dateInZone(value, timeZone) {
   const parts = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(value);
@@ -156,6 +194,7 @@ router.get("/attendance/register/:date", async (req, res) => {
 router.get("/:module", async (req, res) => {
   const module = req.params.module;
   if (!allowedModules.has(module)) return res.status(404).json({ success: false, message: "Module not found." });
+  if (module === "dailyReports" && !["ADMIN", "STAFF"].includes(req.principal.role)) return res.json({ success: true, records: [] });
   try {
     const snapshot = await firestore.collection(module).get();
     const records = snapshot.docs.filter((item) => canReadModule(module, req, item.data()) && (module !== "announcements" || item.data().active !== false || isManager(req.principal.role))).map((item) => ({ id: item.id, ...item.data() }));
@@ -324,17 +363,35 @@ router.patch("/employeeTasks/:id", async (req, res) => {
 router.post("/dailyReports", async (req, res) => {
   try {
     if (!can(req.principal.role, "workReportsOwn")) return res.status(403).json({ success: false, message: "Work reports are not available to this account." });
-    const description = String(req.body?.description || "").trim();
+    const description = String(req.body?.description || req.body?.work || "").trim();
     if (description.length < 10 || description.length > 5000) return res.status(400).json({ success: false, message: "Enter a work description between 10 and 5000 characters." });
-    const ref = await firestore.collection("dailyReports").add({ uid: req.firebaseUser.uid, employeeId: employeeId(req), description, completedTasks: String(req.body?.completedTasks || "").slice(0, 3000), pendingTasks: String(req.body?.pendingTasks || "").slice(0, 3000), challenges: String(req.body?.challenges || "").slice(0, 3000), attachmentPaths: [], status: "submitted", createdAt: Timestamp.now() });
-    await logEmployeeActivity(req, "daily_report_submitted", ref.id);
-    return res.status(201).json({ success: true, id: ref.id });
+    const hoursWorked = req.body?.hoursWorked === undefined ? null : Number(req.body.hoursWorked);
+    if (hoursWorked !== null && (!Number.isFinite(hoursWorked) || hoursWorked < 0 || hoursWorked > 24)) return res.status(400).json({ success: false, message: "Hours worked must be between 0 and 24." });
+    const workStatus = String(req.body?.workStatus || req.body?.status || "").trim();
+    if (workStatus && !["Completed", "In Progress", "Pending"].includes(workStatus)) return res.status(400).json({ success: false, message: "Choose a valid work status." });
+    const reportDate = dateInZone(new Date(), "Asia/Kolkata");
+    const collection = firestore.collection("dailyReports");
+    const priorReports = await collection.where("uid", "==", req.firebaseUser.uid).get();
+    const alreadySubmitted = priorReports.docs.find((item) => String(item.data().reportDate || "") === reportDate);
+    if (alreadySubmitted) return res.status(409).json({ success: false, code: "REPORT_ALREADY_SUBMITTED", message: "You have already submitted today's report." });
+    const ref = collection.doc(`${req.firebaseUser.uid}_${reportDate}`);
+    const now = Timestamp.now();
+    const created = await firestore.runTransaction(async (tx) => {
+      const existing = await tx.get(ref);
+      if (existing.exists) return false;
+      tx.create(ref, { uid: req.firebaseUser.uid, employeeId: employeeId(req), description, work: description, hoursWorked, workStatus: workStatus || "Completed", achievement: String(req.body?.achievement || "").slice(0, 3000), completedTasks: String(req.body?.completedTasks || req.body?.achievement || "").slice(0, 3000), pendingTasks: String(req.body?.pendingTasks || req.body?.tomorrowPlan || "").slice(0, 3000), tomorrowPlan: String(req.body?.tomorrowPlan || "").slice(0, 3000), problems: String(req.body?.problems || "").slice(0, 3000), challenges: String(req.body?.challenges || req.body?.problems || "").slice(0, 3000), attachmentPaths: [], status: workStatus || "Completed", submissionStatus: "submitted", reportDate, createdAt: now, submittedAt: now });
+      return true;
+    });
+    if (!created) return res.status(409).json({ success: false, code: "REPORT_ALREADY_SUBMITTED", message: "You have already submitted today's report." });
+    const id = ref.id;
+    await logEmployeeActivity(req, "daily_report_submitted", id);
+    return res.status(201).json({ success: true, id });
   } catch (error) { console.error(error); return res.status(500).json({ success: false, message: "Could not submit your daily report." }); }
 });
 
 router.patch("/dailyReports/:id", async (req, res) => {
   try {
-    if (!can(req.principal.role, "workReportsRead")) return res.status(403).json({ success: false, message: "Only HR or Admin can review employee reports." });
+    if (!can(req.principal.role, "workReportsRead")) return res.status(403).json({ success: false, message: "Only Admin can review employee reports." });
     const ref = firestore.collection("dailyReports").doc(req.params.id);
     const snapshot = await ref.get();
     if (!snapshot.exists) return res.status(404).json({ success: false, message: "Daily report not found." });

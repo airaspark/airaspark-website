@@ -28,31 +28,37 @@ function mapReport(
 
     reportId: data.reportId as string,
 
-    staffId: data.staffId as string,
+    staffId: (typeof data.staffId === "string" ? data.staffId : ""),
 
-    staffName: data.staffName as string,
+    uid: typeof data.uid === "string" ? data.uid : undefined,
 
-    work: data.work as string,
+    employeeUid: typeof data.employeeUid === "string" ? data.employeeUid : undefined,
 
-    hoursWorked: data.hoursWorked as number,
+    employeeId: typeof data.employeeId === "string" ? data.employeeId : undefined,
 
-    status: data.status as
-      | "Completed"
-      | "In Progress"
-      | "Pending",
+    staffName: typeof data.staffName === "string" ? data.staffName : "",
 
-    achievement: data.achievement as string,
+    work: typeof data.work === "string" ? data.work : typeof data.description === "string" ? data.description : "",
 
-    problems: data.problems as string,
+    hoursWorked: typeof data.hoursWorked === "number" ? data.hoursWorked : 0,
 
-    tomorrowPlan: data.tomorrowPlan as string,
+    status: data.status === "Completed" || data.status === "In Progress" || data.status === "Pending"
+      ? data.status
+      : "Pending",
 
-    reportDate: data.reportDate as string,
+    achievement: typeof data.achievement === "string" ? data.achievement : "",
 
-    submittedAt:
-      data.submittedAt instanceof Timestamp
-        ? data.submittedAt.toDate().toISOString()
-        : String(data.submittedAt),
+    problems: typeof data.problems === "string" ? data.problems : "",
+
+    tomorrowPlan: typeof data.tomorrowPlan === "string" ? data.tomorrowPlan : "",
+
+    reportDate: typeof data.reportDate === "string" ? data.reportDate : "",
+
+    submittedAt: data.submittedAt instanceof Timestamp
+      ? data.submittedAt.toDate().toISOString()
+      : typeof data.submittedAt === "string" || typeof data.submittedAt === "number"
+        ? String(data.submittedAt)
+        : "",
   };
 }
 

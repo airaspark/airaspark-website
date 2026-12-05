@@ -56,6 +56,7 @@ import CompleteProfileForm from "@/components/staff/CompleteProfileForm";
 import DailyReports from "@/pages/staff/DailyReports";
 import AdminDailyReports from "@/pages/admin/DailyReports";
 import CustomerProjects from "@/pages/customer/Projects";
+import CustomerDailyReports from "@/pages/customer/DailyReports";
 import CustomerPayments from "@/pages/customer/Payments";
 import AdminPayments from "@/pages/admin/Payments";
 import Receipts from "@/pages/customer/Receipts";
@@ -82,6 +83,7 @@ const customerNav = [
   { label: "Payments", path: "/customer/payments", icon: CreditCard },
   { label: "Agreements", path: "/customer/agreements", icon: FileCheck },
   { label: "Receipts", path: "/customer/receipts", icon: Receipt },
+  { label: "Daily Reports", path: "/customer/daily-reports", icon: FileText },
 ];
 
 const staffNav = [
@@ -190,7 +192,7 @@ export default function AppRoutes() {
       <Route path="/employee/scan-login" element={<EmployeeQrScanner />} />
       <Route path="/employee/approve/:challengeId" element={<EmployeeApproval />} />
       <Route path="/employee/sessions" element={<ProtectedRoute allowedRoles={["admin", "staff", "employee", "hr", "finance", "marketing", "tech", "operations"]}><EmployeeSessions /></ProtectedRoute>} />
-      <Route path="/employee/authenticator" element={<ProtectedRoute allowedRoles={["admin", "staff", "employee", "hr", "finance", "marketing", "tech", "operations"]}><Authenticator /></ProtectedRoute>} />
+      <Route path="/employee/authenticator" element={<ProtectedRoute allowedRoles={["admin", "staff", "employee", "hr", "finance", "marketing", "tech", "operations", "customer"]}><Authenticator /></ProtectedRoute>} />
       <Route path="/employee/history" element={<ProtectedRoute allowedRoles={["admin", "staff", "employee", "hr", "finance", "marketing", "tech", "operations"]}><EmployeeLoginHistory /></ProtectedRoute>} />
       <Route path="/employee/manage" element={<ProtectedRoute allowedRoles={["admin"]}><Navigate to="/admin/staff" replace /></ProtectedRoute>} />
       <Route path="/employee/set-password" element={<ProtectedRoute allowedRoles={["staff", "employee", "hr", "finance", "marketing", "tech", "operations"]}><SetNewPassword /></ProtectedRoute>} />
@@ -279,6 +281,8 @@ export default function AppRoutes() {
         
         <Route path="agreements" element={<PlaceholderPage title="Agreements" />} />
         <Route path="receipts" element={<Receipts />} />
+        <Route path="daily-reports" element={<CustomerDailyReports />} />
+        <Route path="authenticator" element={<Authenticator />} />
         <Route path="profile" element={<PortalProfile />} />
         <Route path="settings" element={<PortalSettings />} />
         <Route path="change-password" element={<ChangePassword />} />

@@ -7,7 +7,7 @@ import { resolvePrincipal } from "../utils/authorization.js";
 import { getAppCheck } from "firebase-admin/app-check";
 import { consumeRecoveryCode, isActiveSessionRecord } from "../utils/aeisSecurity.js";
 import { authenticatorCodeHash, AUTHENTICATOR_CODE_TTL_MS, generateAuthenticatorLoginCode, isAuthenticatorCodeUnexpired, isAuthenticatorLoginCode, isMobileAuthenticatorSession } from "../utils/authenticatorLoginCode.js";
-import { normalizeEmployeeRole } from "../../shared/aeisPermissions.js";
+import { isAuthenticatorCredentialBoundToProfile, isEligibleAuthenticatorPrincipal, isAuthenticatorRole, isLinkedActiveAuthenticatorProfile, resolveAuthenticatorProfileRole } from "../utils/authenticatorAccess.js";
 
 const router = express.Router();
 router.use(async(req,res,next)=>{if(process.env.REQUIRE_APPCHECK!=="true")return next();const token=req.header("X-Firebase-AppCheck");if(!token)return res.status(401).json({success:false,message:"App Check token required."});try{await getAppCheck().verifyToken(token);return next();}catch{return res.status(401).json({success:false,message:"Invalid App Check token."});}});
@@ -216,20 +216,20 @@ router.post("/authenticator-code/login", async (req, res) => {
         tx.create(logRef, { uid: credential.uid, employeeId: credential.employeeId, action: "authenticator_code_failed", reason: "source_session_revoked", createdAt: now });
         return { ok: false, reason: "source_session_revoked" };
       }
-      const status = String(profile.status || profile.accountStatus || "active").trim().toLowerCase();
-      if (profile.firebaseUid !== credential.uid || profile.active === false || profile.isActive === false || profile.accountActive === false || ["inactive", "disabled", "terminated", "archived", "suspended", "separated", "deleted"].includes(status) || profile.mustChangePassword === true) {
+      if (!isLinkedActiveAuthenticatorProfile(profile, credential.uid)) {
         tx.update(credentialRef, { status: "revoked", revokedAt: now, revokeReason: "employee_inactive_or_unready" });
         tx.create(logRef, { uid: credential.uid, employeeId: credential.employeeId, action: "authenticator_code_failed", reason: "employee_inactive_or_unready", createdAt: now });
         return { ok: false, reason: "inactive" };
       }
-      const normalizedRole = normalizeEmployeeRole(profile.role);
-      const role = credential.profileCollection === "admins" ? "ADMIN" : normalizedRole === "ADMIN" ? "STAFF" : normalizedRole || (Array.isArray(profile.permissions) && profile.permissions.includes("employee.write") ? "HR" : "STAFF");
-      if (role !== credential.role || !["ADMIN", "HR", "FINANCE", "MARKETING", "TECH", "OPERATIONS", "STAFF"].includes(role)) return { ok: false, reason: "invalid" };
+      const role = resolveAuthenticatorProfileRole(profile, credential.profileCollection);
+      if (!isAuthenticatorRole(role) || !isAuthenticatorCredentialBoundToProfile(credential, profile, credential.profileCollection)) return { ok: false, reason: "invalid" };
+      const entityId = String(profile.employeeId || profile.staffId || profile.adminId || profile.customerId || "");
+      if (!entityId) return { ok: false, reason: "invalid" };
       tx.update(credentialRef, { status: "consumed", consumedAt: now });
       tx.update(pointerRef, { codeHash: null, updatedAt: now });
-      tx.create(sessionRef, { sessionId, uid: credential.uid, employeeId: credential.employeeId, role: role.toLowerCase(), deviceLabel: "Authenticator Code sign-in", userAgent: context(req), createdAt: now, lastSeenAt: now, status: "active", source: "authenticated_phone_code", mfaVerified: credential.mfaVerified === true });
-      tx.create(logRef, { uid: credential.uid, employeeId: credential.employeeId, action: "authenticator_code_consumed", loginMethod: "authenticated_phone_code", sessionId, createdAt: now });
-      return { ok: true, uid: credential.uid, role, employeeId: credential.employeeId, mfaVerified: credential.mfaVerified === true };
+      tx.create(sessionRef, { sessionId, uid: credential.uid, employeeId: role === "CUSTOMER" ? null : entityId, customerId: role === "CUSTOMER" ? entityId : null, entityId, role: role.toLowerCase(), deviceLabel: "Authenticator Code sign-in", userAgent: context(req), createdAt: now, lastSeenAt: now, status: "active", source: "authenticated_phone_code", mfaVerified: credential.mfaVerified === true });
+      tx.create(logRef, { uid: credential.uid, employeeId: role === "CUSTOMER" ? null : entityId, customerId: role === "CUSTOMER" ? entityId : null, action: "authenticator_code_consumed", loginMethod: "authenticated_phone_code", sessionId, createdAt: now });
+      return { ok: true, uid: credential.uid, role, entityId, mfaVerified: credential.mfaVerified === true };
     });
     if (!result.ok) {
       await firestore.collection("employeeLoginLogs").add({ action: "authenticator_code_failed", reason: "invalid_expired_or_unavailable", createdAt: Timestamp.now() });
@@ -245,8 +245,8 @@ router.post("/authenticator-code/login", async (req, res) => {
       await firestore.collection("employeeSessions").doc(sessionId).update({ status: "revoked", revokedAt: Timestamp.now(), revokeReason: "account_disabled" });
       return res.status(401).json({ success: false, message: "The Authenticator Code is invalid or expired." });
     }
-    const customToken = await auth.createCustomToken(result.uid, { employeeSessionId: sessionId, aeisRole: result.role.toLowerCase(), aeisEntityId: result.employeeId, aeisLinked: true, employeeLogin: true, loginMethod: "authenticated_phone_code" });
-    await firestore.collection("employeeLoginLogs").add({ uid: result.uid, employeeId: result.employeeId, action: "authenticator_code_login", loginMethod: "authenticated_phone_code", sessionId, createdAt: Timestamp.now() });
+    const customToken = await auth.createCustomToken(result.uid, { employeeSessionId: sessionId, aeisRole: result.role.toLowerCase(), aeisEntityId: result.entityId, aeisLinked: true, employeeLogin: result.role !== "CUSTOMER", loginMethod: "authenticated_phone_code" });
+    await firestore.collection("employeeLoginLogs").add({ uid: result.uid, employeeId: result.role === "CUSTOMER" ? null : result.entityId, customerId: result.role === "CUSTOMER" ? result.entityId : null, action: "authenticator_code_login", loginMethod: "authenticated_phone_code", sessionId, createdAt: Timestamp.now() });
     return res.json({ success: true, customToken, role: result.role.toLowerCase() });
   } catch (error) {
     console.error("Authenticator Code login failed:", error);
@@ -265,9 +265,8 @@ router.post("/authenticator-code", async (req, res) => {
       return res.status(503).json({ success: false, message: "Authenticator Code generation is unavailable because server Firebase Admin configuration is incomplete." });
     }
     const uid = req.firebaseUser.uid;
-    const employee = await activeEmployee(uid);
     const principal = await resolvePrincipal(uid);
-    if (!employee || !principal.data || !["admins", "employees", "staff"].includes(principal.source) || principal.data.accountActive === false) return res.status(403).json({ success: false, message: "An active employee account is required." });
+    if (!isEligibleAuthenticatorPrincipal(principal, uid)) return res.status(403).json({ success: false, message: "An active account is required." });
     if (!await rateLimit(`auth-code-issue-ip:${clientIp(req)}`, 20, 60_000) || !await rateLimit(`auth-code-issue-user:${uid}`, 6, 60_000)) return res.status(429).json({ success: false, message: "Please wait before generating another code." });
 
     const sessionId = String(req.firebaseUser.employeeSessionId || req.header("X-AEIS-Session") || "");
@@ -282,7 +281,8 @@ router.post("/authenticator-code", async (req, res) => {
 
     const role = principal.role;
     const collectionName = principal.source;
-    const employeeId = String(principal.data.employeeId || principal.data.staffId || principal.data.adminId || "");
+    const entityId = String(principal.data.employeeId || principal.data.staffId || principal.data.adminId || principal.data.customerId || "");
+    if (!entityId) return res.status(403).json({ success: false, message: "An active account is required." });
     const pointerRef = firestore.collection("employeeAuthenticatorLoginCodePointers").doc(uid);
     const codes = firestore.collection("employeeAuthenticatorLoginCodes");
     const logs = firestore.collection("employeeLoginLogs");
@@ -307,11 +307,11 @@ router.post("/authenticator-code", async (req, res) => {
           const previous = previousSnap.data();
           const expired = Number(previous.expiresAtMs || 0) <= transactionNowMs;
           tx.update(previousRef, { status: expired ? "expired" : "revoked", ...(expired ? { expiredAt: transactionNow } : { revokedAt: transactionNow, revokeReason: "reissued" }) });
-          tx.create(logs.doc(), { uid, employeeId: previous.employeeId || employeeId, action: expired ? "authenticator_code_expired" : "authenticator_code_regenerated", createdAt: transactionNow });
+          tx.create(logs.doc(), { uid, employeeId: previous.employeeId || null, customerId: previous.customerId || null, action: expired ? "authenticator_code_expired" : "authenticator_code_regenerated", createdAt: transactionNow });
         }
-        tx.set(codeRef, { codeHash, uid, employeeId, role, sourceSessionId: sessionId, mfaVerified: sessionSnap.data().mfaVerified === true, profileCollection: collectionName, profileId: principal.recordId, status: "active", createdAt: transactionNow, expiresAt: Timestamp.fromMillis(expiresAtMs), expiresAtMs });
+        tx.set(codeRef, { codeHash, uid, employeeId: role === "CUSTOMER" ? null : entityId, customerId: role === "CUSTOMER" ? entityId : null, entityId, role, sourceSessionId: sessionId, mfaVerified: sessionSnap.data().mfaVerified === true, profileCollection: collectionName, profileId: principal.recordId, status: "active", createdAt: transactionNow, expiresAt: Timestamp.fromMillis(expiresAtMs), expiresAtMs });
         tx.set(pointerRef, { uid, codeHash, updatedAt: transactionNow });
-        tx.create(logRef, { uid, employeeId, action: "authenticator_code_generated", loginMethod: "authenticated_phone_code", expiresAt: Timestamp.fromMillis(expiresAtMs), createdAt: transactionNow });
+        tx.create(logRef, { uid, employeeId: role === "CUSTOMER" ? null : entityId, customerId: role === "CUSTOMER" ? entityId : null, action: "authenticator_code_generated", loginMethod: "authenticated_phone_code", expiresAt: Timestamp.fromMillis(expiresAtMs), createdAt: transactionNow });
         return true;
       });
       if (created) return res.json({ success: true, code, expiresAt: expiresAtMs, expiresInMs: AUTHENTICATOR_CODE_TTL_MS });

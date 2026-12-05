@@ -46,14 +46,30 @@ export async function setAuthPersistence(rememberMe: boolean): Promise<void> {
 export async function signInWithGoogle(
   rememberMe = true
 ): Promise<UserProfile> {
+  // Start each attempt without a previously authenticated portal account.
+  if (auth.currentUser) await signOut();
+  sessionStorage.removeItem("airaspark_employee_session");
+  sessionStorage.removeItem("airaspark_employee_session_uid");
+  sessionStorage.removeItem("staffDocId");
+  sessionStorage.removeItem("staffId");
   await setAuthPersistence(rememberMe);
   const result = await signInWithPopup(auth, googleProvider);
-  return upsertUserFromAuth(result.user.uid, {
-    email: result.user.email,
-    phone: result.user.phoneNumber,
-    displayName: result.user.displayName,
-    photoURL: result.user.photoURL,
-  });
+  try {
+    const response = await fetch("/api/auth/profile", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${await result.user.getIdToken()}` },
+    });
+    const body = await response.json();
+    const profile = body?.profile as (UserProfile & { accountActive?: boolean }) | undefined;
+    if (!response.ok || !body?.success || !profile?.isLinked || profile.role === "pending" || profile.accountActive === false) {
+      throw new Error("This Google account is not linked to an active AiraSpark portal account.");
+    }
+    await result.user.getIdToken(true);
+    return profile;
+  } catch (error) {
+    await firebaseSignOut(auth);
+    throw error;
+  }
 }
 
 export async function signInWithEmail(
@@ -249,6 +265,8 @@ export async function signOut(): Promise<void> {
   }
   sessionStorage.removeItem("airaspark_employee_session");
   sessionStorage.removeItem("airaspark_employee_session_uid");
+  sessionStorage.removeItem("staffDocId");
+  sessionStorage.removeItem("staffId");
   await firebaseSignOut(auth);
 }
 

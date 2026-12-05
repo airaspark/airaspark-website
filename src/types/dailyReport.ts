@@ -5,6 +5,10 @@ export interface DailyReport {
 
   staffId: string;
 
+  uid?: string;
+  employeeUid?: string;
+  employeeId?: string;
+
   staffName: string;
 
   work: string;

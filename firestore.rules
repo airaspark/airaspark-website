@@ -324,14 +324,14 @@ service cloud.firestore {
     }
 
     match /attendance/{recordId} {
-      allow read: if isAdmin() || isHR() || (hasActiveProfile() && resource.data.uid == request.auth.uid);
-      allow create: if hasActiveProfile() && request.resource.data.uid == request.auth.uid;
+      allow read: if isAdmin() || isHR() || (isEmployee() && resource.data.uid == request.auth.uid);
+      allow create: if isEmployee() && request.resource.data.uid == request.auth.uid;
       allow update, delete: if isAdmin() || isHR();
     }
 
     match /attendanceCorrectionRequests/{requestId} {
-      allow read: if isAdmin() || isHR() || (hasActiveProfile() && resource.data.uid == request.auth.uid);
-      allow create: if hasActiveProfile() && request.resource.data.uid == request.auth.uid;
+      allow read: if isAdmin() || isHR() || (isEmployee() && resource.data.uid == request.auth.uid);
+      allow create: if isEmployee() && request.resource.data.uid == request.auth.uid;
       allow update: if isAdmin() || isHR();
       allow delete: if false;
     }
@@ -351,8 +351,22 @@ service cloud.firestore {
     }
 
     match /dailyReports/{reportId} {
-      allow read: if isAdmin() || isHR() || (hasActiveProfile() && resource.data.uid == request.auth.uid);
-      allow create: if hasActiveProfile() && request.resource.data.uid == request.auth.uid;
+      allow read: if isAdmin() || (isStaff() && resource.data.uid == request.auth.uid);
+      allow create: if isEmployee() && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    match /customerDailyReports/{reportId} {
+      allow read: if isAdmin() || isHR()
+        || (isCustomer() && resource.data.customerUid == request.auth.uid
+          && resource.data.customerId == getUserData().entityId);
+      allow create: if isCustomer()
+        && request.resource.data.keys().hasOnly(["customerUid", "customerId", "projectId", "projectTitle", "description", "status", "createdAt", "updatedAt"])
+        && request.resource.data.customerUid == request.auth.uid
+        && request.resource.data.customerId == getUserData().entityId
+        && request.resource.data.status == "submitted"
+        && exists(/databases/$(database)/documents/projects/$(request.resource.data.projectId))
+        && get(/databases/$(database)/documents/projects/$(request.resource.data.projectId)).data.customerId == getUserData().entityId;
       allow update, delete: if false;
     }
 

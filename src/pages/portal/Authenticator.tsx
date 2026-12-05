@@ -3,8 +3,11 @@ import type { MultiFactorInfo } from "firebase/auth";
 import { createEmployeeRecoveryCodes } from "@/services/employee.service";
 import { issueAuthenticatorCode } from "@/services/employeeLogin.service";
 import { listTotpFactors } from "@/services/totp.service";
+import { useAuthContext } from "@/contexts/AuthContext";
 
 export default function Authenticator() {
+  const { user } = useAuthContext();
+  const isCustomer = user?.role === "customer";
   const [code, setCode] = useState("");
   const [expiresAt, setExpiresAt] = useState(0);
   const [now, setNow] = useState(Date.now());
@@ -69,7 +72,7 @@ export default function Authenticator() {
   return <section className="mx-auto max-w-3xl space-y-6 text-[var(--portal-text)]">
     <header>
       <h1 className="text-3xl font-bold">AiraSpark™ Authenticator</h1>
-      <p className="mt-2 text-sm text-[var(--portal-muted)]">Your signed-in employee device can generate a six-digit code. Each code expires after 20 seconds.</p>
+      <p className="mt-2 text-sm text-[var(--portal-muted)]">Your signed-in account can generate a six-digit code. Each code expires after 20 seconds.</p>
     </header>
 
     <div className="portal-card rounded-2xl p-6 sm:p-8">
@@ -86,10 +89,10 @@ export default function Authenticator() {
       <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
         <button type="button" disabled={busy || remaining > 0} onClick={() => void refreshCode()} className="rounded-xl bg-[var(--portal-accent)] px-5 py-3 font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">{busy ? "Generating…" : "Generate code"}</button>
       </div>
-      <p className="mt-5 text-center text-xs leading-5 text-[var(--portal-muted)]">Keep this code private. It is bound to your active employee session, expires automatically, and can be accepted once.</p>
+      <p className="mt-5 text-center text-xs leading-5 text-[var(--portal-muted)]">Keep this code private. It is bound to your active account session, expires automatically, and can be accepted once.</p>
     </div>
 
-    {factors.length > 0 && <div className="portal-card rounded-2xl p-6">
+    {!isCustomer && factors.length > 0 && <div className="portal-card rounded-2xl p-6">
       <h2 className="font-semibold">Firebase authenticator recovery</h2>
       <p className="mt-2 text-sm text-[var(--portal-muted)]">Firebase TOTP is a separate sign-in factor. The code above is generated from this authenticated session and is not a Firebase TOTP code.</p>
       <p className="mt-2 text-xs text-[var(--portal-muted)]">Firebase TOTP is enrolled on this account. Recovery codes are shown once and replace the prior set.</p>

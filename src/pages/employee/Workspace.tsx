@@ -7,7 +7,7 @@ import { validateLeaveApplication, type LeaveFieldErrors } from "../../../shared
 import { filterAttendanceRegister, type AttendanceRegisterRow } from "../../../shared/attendanceRegister.js";
 
 type RecordItem = { id: string; [key: string]: unknown };
-type ModuleName = "attendance" | "attendanceCorrectionRequests" | "leaveRequests" | "employeeTasks" | "dailyReports" | "employeeQueries" | "customerQueries" | "employeeDocuments" | "announcements" | "performanceReviews" | "payroll" | "auditLogs";
+type ModuleName = "attendance" | "attendanceCorrectionRequests" | "leaveRequests" | "employeeTasks" | "dailyReports" | "customerDailyReports" | "employeeQueries" | "customerQueries" | "employeeDocuments" | "announcements" | "performanceReviews" | "payroll" | "auditLogs";
 
 const inputClass = "w-full rounded-xl border border-[var(--portal-border)] bg-slate-900 px-3 py-2.5 text-[var(--portal-text)] outline-none focus:border-[var(--portal-accent)]";
 const roleLabel = (role: string) => role === "hr" ? "HR" : role === "finance" ? "Finance" : role === "marketing" ? "Marketing" : role === "tech" ? "Tech" : role === "operations" ? "Operations" : role === "admin" ? "Admin" : "Normal Staff";
@@ -110,7 +110,7 @@ export default function EmployeeWorkspace({ section }: { section?: string }) {
   const role = user?.role || "staff";
   const manager = role === "admin" || role === "hr";
   const finance = role === "admin" || role === "finance";
-  const [records, setRecords] = useState<Record<ModuleName, RecordItem[]>>({ attendance: [], attendanceCorrectionRequests: [], leaveRequests: [], employeeTasks: [], dailyReports: [], employeeQueries: [], customerQueries: [], employeeDocuments: [], announcements: [], performanceReviews: [], payroll: [], auditLogs: [] });
+  const [records, setRecords] = useState<Record<ModuleName, RecordItem[]>>({ attendance: [], attendanceCorrectionRequests: [], leaveRequests: [], employeeTasks: [], dailyReports: [], customerDailyReports: [], employeeQueries: [], customerQueries: [], employeeDocuments: [], announcements: [], performanceReviews: [], payroll: [], auditLogs: [] });
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -144,7 +144,7 @@ export default function EmployeeWorkspace({ section }: { section?: string }) {
   const load = useCallback(async () => {
     setError("");
     const modules: ModuleName[] = ["attendance", "attendanceCorrectionRequests", "leaveRequests", "employeeTasks", "dailyReports", "employeeQueries", "employeeDocuments", "announcements", "performanceReviews"];
-    if (manager) modules.push("customerQueries", "auditLogs");
+    if (manager) modules.push("customerQueries", "customerDailyReports", "auditLogs");
     if (finance) modules.push("payroll", "auditLogs");
     const values = await Promise.all(modules.map(async module => [module, (await api(`/${module}`)).records as RecordItem[]] as const));
     setRecords(current => ({ ...current, ...Object.fromEntries(values) }));
@@ -259,6 +259,7 @@ export default function EmployeeWorkspace({ section }: { section?: string }) {
       {show("dailyReports") && <Card title="Daily work report" icon={FileText}>
         <form onSubmit={event=>void submit(event,()=>api("/dailyReports","POST",report),"Daily report submitted.")} className="space-y-2"><textarea required minLength={10} value={report.description} onChange={event=>setReport({...report,description:event.target.value})} placeholder="Work description" className={inputClass}/><div className="grid gap-2 sm:grid-cols-2"><textarea value={report.completedTasks} onChange={event=>setReport({...report,completedTasks:event.target.value})} placeholder="Completed tasks" className={inputClass}/><textarea value={report.pendingTasks} onChange={event=>setReport({...report,pendingTasks:event.target.value})} placeholder="Pending tasks" className={inputClass}/></div><textarea value={report.challenges} onChange={event=>setReport({...report,challenges:event.target.value})} placeholder="Challenges" className={inputClass}/><button disabled={busy} className="rounded-lg bg-[var(--portal-accent)] px-4 py-2 text-white">Submit report</button></form>
         <Rows {...rowsProps} module="dailyReports" empty="No submitted reports." render={item=><div className="space-y-2"><p>{String(item.employeeId || user?.entityId || "Staff ID unavailable")} · {String(item.employeeName || "Employee")} · {displayDate(item.createdAt)} · {String(item.description)}</p><p>Completed: {String(item.completedTasks || "—")} · Pending: {String(item.pendingTasks || "—")} · Challenges: {String(item.challenges || "—")}</p>{manager && <div className="flex gap-2"><input value={reportRemark} onChange={event=>setReportRemark(event.target.value)} placeholder="Review remarks" className={inputClass}/><button onClick={()=>void run(()=>api(`/dailyReports/${item.id}`,"PATCH",{reviewRemarks:reportRemark}),"Report review saved.")} className="text-cyan-300">Save review</button></div>}{Boolean(item.reviewRemarks) && <p className="text-[var(--portal-muted)]">Review: {String(item.reviewRemarks)}</p>}</div>} />
+        {manager && <div className="mt-6 border-t border-[var(--portal-border)] pt-5"><h3 className="mb-3 font-semibold">Customer Project Reports</h3><Rows {...rowsProps} module="customerDailyReports" empty="No customer project reports." render={item=><div className="space-y-1"><p>{String(item.customerId || "Customer")} · {String(item.projectTitle || "Project")} · {displayDate(item.createdAt)}</p><p className="whitespace-pre-wrap text-[var(--portal-muted)]">{String(item.description || "")}</p></div>} /></div>}
       </Card>}
 
       {(show("staffQueries") || show("customerQueries")) && <Card title={section === "customerQueries" ? "Customer Queries" : section === "staffQueries" ? "Staff Queries" : "Queries"} icon={MessageCircle}>

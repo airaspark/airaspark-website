@@ -15,7 +15,7 @@ export const PERMISSIONS = Object.freeze({
   tasksAssign: ["ADMIN", "HR"],
   tasksOwn: EMPLOYEE_ROLES,
   workReportsOwn: EMPLOYEE_ROLES,
-  workReportsRead: ["ADMIN", "HR"],
+  workReportsRead: ["ADMIN"],
   queriesSubmit: EMPLOYEE_ROLES,
   queriesManage: ["ADMIN", "HR"],
   documentsOwn: EMPLOYEE_ROLES,

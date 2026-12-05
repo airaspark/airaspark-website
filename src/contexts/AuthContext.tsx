@@ -4,12 +4,12 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
 import { onAuthStateChanged, type User as FirebaseUser } from "firebase/auth";
 import { auth as firebaseAuth } from "@/firebase";
-import { getUserProfile } from "@/services/user.service";
 import { setAuthPersistence, signOut } from "@/services/auth.service";
 import { checkEmployeeSession, registerEmployeeSession } from "@/services/employee.service";
 import { getRememberMePreference } from "@/utils/session";
@@ -24,10 +24,7 @@ async function getAuthenticatedProfile(fbUser: FirebaseUser) {
     const profile = result.profile as UserProfile;
     return { ...profile, uid: fbUser.uid, role: profile.role as UserRole };
   }
-  const storedProfile = await getUserProfile(fbUser.uid);
-  const token = await fbUser.getIdTokenResult();
-  const trustedRole = token.claims.aeisRole;
-  return storedProfile && typeof trustedRole === "string" ? { ...storedProfile, role: trustedRole as UserRole } : storedProfile;
+  throw new Error("The signed-in account could not be verified by the AiraSpark server.");
 }
 
 interface AuthContextValue {
@@ -45,6 +42,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const [initialized, setInitialized] = useState(false);
+  const authEventVersion = useRef(0);
 
   const refreshProfile = useCallback(async () => {
     const fbUser = firebaseAuth.currentUser;
@@ -52,7 +50,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(null);
       return;
     }
-    setUser(await getAuthenticatedProfile(fbUser));
+    const profile = await getAuthenticatedProfile(fbUser);
+    if (firebaseAuth.currentUser?.uid === fbUser.uid) setUser(profile);
   }, []);
 
   useEffect(() => {
@@ -67,23 +66,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const unsubscribe = onAuthStateChanged(firebaseAuth, async (fbUser) => {
       if (!mounted) return;
+      const eventVersion = ++authEventVersion.current;
 
       setLoading(true);
       try {
         if (fbUser) {
           const profile = await getAuthenticatedProfile(fbUser);
-          if (mounted) {
+          if (mounted && eventVersion === authEventVersion.current && firebaseAuth.currentUser?.uid === fbUser.uid) {
             setUser(profile);
           }
         } else {
-          if (mounted) {
+          if (mounted && eventVersion === authEventVersion.current && !firebaseAuth.currentUser) {
             setUser(null);
           }
         }
       } catch {
-        if (mounted) setUser(null);
+        if (mounted && eventVersion === authEventVersion.current && (!fbUser || firebaseAuth.currentUser?.uid === fbUser.uid)) setUser(null);
       } finally {
-        if (mounted) {
+        if (mounted && eventVersion === authEventVersion.current) {
           setLoading(false);
           setInitialized(true);
         }

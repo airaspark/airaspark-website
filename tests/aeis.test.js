@@ -15,7 +15,10 @@ test("employee roles have centralized least-privilege permissions", () => {
   assert.equal(normalizeEmployeeRole("operations"), "OPERATIONS");
   assert.equal(normalizeEmployeeRole("employee"), "STAFF");
   assert.equal(can("ADMIN", "employeeQrManage"), true);
+  assert.equal(can("ADMIN", "workReportsRead"), true);
   assert.equal(can("HR", "employeeQrManage"), false);
+  assert.equal(can("HR", "workReportsOwn"), true);
+  assert.equal(can("HR", "workReportsRead"), false);
   assert.equal(can("FINANCE", "financeWrite"), true);
   assert.equal(can("FINANCE", "financeApproveHighValue"), false);
   assert.equal(can("FINANCE", "financeAuditRead"), true);
@@ -73,7 +76,7 @@ test("HR portal exposes the complete management navigation and protects the fina
   assert.doesNotMatch(nav, /Payments|Invoices|Receipts|Payroll|QR Management|Finance/);
   for (const path of ["attendance", "leave", "documents", "tasks", "reports", "staff-queries", "customer-queries", "performance", "announcements", "activity"]) assert.ok(routes.includes(`path="${path}"`));
   assert.match(modules, /can\(role, "auditRead"\) && permittedHrActivity\(action\)/);
-  assert.match(modules, /Only HR or Admin can review employee reports/);
+  assert.match(modules, /Only Admin can review employee reports/);
   assert.match(modules, /findEmployeeByPermanentId/);
   assert.match(modules, /storageIdentifier = delegatedProfile \? targetEmployeeId : req\.firebaseUser\.uid/);
   assert.match(dashboard, /presentToday/);

@@ -102,13 +102,12 @@ router.get("/:role", async (req, res) => {
     }
 
     if (requested === "FINANCE") {
-      const [payments, invoices, receipts, payroll, tasks, reports, attendance, leaves] = await Promise.all([
+      const [payments, invoices, receipts, payroll, tasks, attendance, leaves] = await Promise.all([
         firestore.collection("payments").get(),
         firestore.collection("invoices").get(),
         firestore.collection("receipts").get(),
         firestore.collection("payroll").get(),
         firestore.collection("employeeTasks").get(),
-        firestore.collection("dailyReports").where("uid", "==", token.uid).get(),
         firestore.collection("attendance").where("uid", "==", token.uid).get(),
         firestore.collection("leaveRequests").where("uid", "==", token.uid).get(),
       ]);
@@ -122,15 +121,13 @@ router.get("/:role", async (req, res) => {
         receipts: receipts.size,
         payrollRecords: payroll.size,
         pendingTasks: tasks.docs.filter((doc) => Array.isArray(doc.data().assigneeUids) && doc.data().assigneeUids.includes(token.uid) && !["completed", "closed"].includes(String(doc.data().status || "").toLowerCase())).length,
-        ownWorkReports: reports.size,
         ownAttendanceDays: attendance.size,
         ownLeaveRequests: leaves.size,
       } });
     }
     if (["MARKETING", "TECH", "OPERATIONS"].includes(requested)) {
-      const [tasks, reports, attendance, leaves, announcements, projects] = await Promise.all([
+      const [tasks, attendance, leaves, announcements, projects] = await Promise.all([
         firestore.collection("employeeTasks").get(),
-        firestore.collection("dailyReports").where("uid", "==", token.uid).get(),
         firestore.collection("attendance").where("uid", "==", token.uid).get(),
         firestore.collection("leaveRequests").where("uid", "==", token.uid).get(),
         firestore.collection("announcements").get(),
@@ -141,7 +138,6 @@ router.get("/:role", async (req, res) => {
       return res.json({ success: true, role: requested, stats: {
         assignedTasks: assignedTasks.filter((item) => !["completed", "closed"].includes(String(item.data().status || "").toLowerCase())).length,
         activeProjects: assignedProjects.filter((item) => !["completed", "closed", "archived"].includes(String(item.data().status || "").toLowerCase())).length,
-        ownWorkReports: reports.size,
         ownAttendanceDays: attendance.size,
         ownLeaveRequests: leaves.size,
         announcements: announcements.size,

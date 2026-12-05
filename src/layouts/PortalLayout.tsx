@@ -40,7 +40,7 @@ export default function PortalLayout({
   const accountLinks = role === "hr" ? [] : [
     { label: "Profile", path: `${basePath}/profile`, icon: User },
     { label: "Settings", path: `${basePath}/settings`, icon: Settings },
-    ...(["staff", "admin", "hr", "finance"].includes(role) ? [{ label: "Authenticator", path: `${basePath}/authenticator`, icon: ShieldCheck }] : []),
+    ...(["staff", "admin", "hr", "finance", "marketing", "tech", "operations", "customer"].includes(role) ? [{ label: "Authenticator", path: `${basePath}/authenticator`, icon: ShieldCheck }] : []),
     {
       label: "Change Password",
       path: `${basePath}/change-password`,

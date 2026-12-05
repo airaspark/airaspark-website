@@ -11,6 +11,14 @@ import {
   isMobileAuthenticatorSession,
   normalizeAuthenticatorCode,
 } from "../server/utils/authenticatorLoginCode.js";
+import {
+  AUTHENTICATOR_ROLES,
+  isAuthenticatorCredentialBoundToProfile,
+  isEligibleAuthenticatorPrincipal,
+  isAuthenticatorRole,
+  isLinkedActiveAuthenticatorProfile,
+  resolveAuthenticatorProfileRole,
+} from "../server/utils/authenticatorAccess.js";
 
 test("phone-issued code generation is six-digit, cryptographic, and expires at 20 seconds", () => {
   const code = generateAuthenticatorLoginCode();
@@ -69,12 +77,13 @@ test("only an active mobile-browser session can issue, and revoked or desktop se
 });
 
 test("phone issue and computer login use distinct protected server routes and atomically consume code", async () => {
-  const [api, page, login, service, rules] = await Promise.all([
+  const [api, page, login, service, rules, access] = await Promise.all([
     readFile(new URL("../server/api/employeeLogin.js", import.meta.url), "utf8"),
     readFile(new URL("../src/pages/portal/Authenticator.tsx", import.meta.url), "utf8"),
     readFile(new URL("../src/pages/auth/Login.tsx", import.meta.url), "utf8"),
     readFile(new URL("../src/services/employeeLogin.service.ts", import.meta.url), "utf8"),
     readFile(new URL("../firestore.rules", import.meta.url), "utf8"),
+    readFile(new URL("../server/utils/authenticatorAccess.js", import.meta.url), "utf8"),
   ]);
   const loginRoute = api.slice(api.indexOf('router.post("/authenticator-code/login"'), api.indexOf("router.use(userFromToken)"));
   const issueRoute = api.slice(api.indexOf('router.post("/authenticator-code",'), api.indexOf('router.get("/history"'));
@@ -82,11 +91,17 @@ test("phone issue and computer login use distinct protected server routes and at
   assert.match(loginRoute, /tx\.update\(credentialRef, \{ status: "consumed"/);
   assert.match(loginRoute, /employeeAuthenticatorLoginCodePointers/);
   assert.match(loginRoute, /isActiveSessionRecord\(sourceSessionSnap\.data\(\), credential\.uid\)/);
+  assert.match(loginRoute, /isAuthenticatorCredentialBoundToProfile\(credential, profile, credential\.profileCollection\)/);
   assert.match(loginRoute, /auth\.createCustomToken\(result\.uid/);
   assert.match(loginRoute, /authenticator_code_failed/);
   assert.ok(api.indexOf("router.use(requireEmployeeSession)") < api.indexOf('router.post("/authenticator-code",'));
   assert.match(issueRoute, /authenticatorCodeHash\(code, secret\)/);
+  assert.match(issueRoute, /isEligibleAuthenticatorPrincipal\(principal, uid\)/);
+  assert.match(access, /\["admins", "employees", "staff", "customers"\]/);
+  assert.match(issueRoute, /customerId: role === "CUSTOMER" \? entityId : null/);
+  assert.match(issueRoute, /profileCollection: collectionName, profileId: principal\.recordId/);
   assert.match(issueRoute, /isMobileAuthenticatorSession\(sessionSnap\.data\(\)\)/);
+  assert.match(issueRoute, /Open Authenticator on your signed-in phone to generate a code/);
   assert.match(issueRoute, /authenticator_code_generated/);
   assert.match(issueRoute, /hasTotp && sessionSnap\.data\(\)\.mfaVerified !== true/);
   assert.match(page, /20 seconds/);
@@ -98,4 +113,47 @@ test("phone issue and computer login use distinct protected server routes and at
   assert.match(service, /"\/api\/employee-login\/authenticator-code\/login"/);
   assert.match(rules, /match \/employeeAuthenticatorLoginCodes\/\{codeHash\}[\s\S]*allow read, write: if false/);
   assert.match(rules, /match \/employeeAuthenticatorLoginCodePointers\/\{uid\}[\s\S]*allow read, write: if false/);
+});
+
+test("Authenticator role resolution supports every trusted employee role and Customer separately", () => {
+  assert.deepEqual(AUTHENTICATOR_ROLES, ["ADMIN", "HR", "FINANCE", "MARKETING", "TECH", "OPERATIONS", "STAFF", "CUSTOMER"]);
+  const collectionFor = (role) => role === "ADMIN" ? "admins" : role === "CUSTOMER" ? "customers" : "employees";
+  const entityFieldFor = (role) => role === "ADMIN" ? "adminId" : role === "CUSTOMER" ? "customerId" : "employeeId";
+  const firestoreRoleFor = (role) => role === "STAFF" ? "Normal Staff" : role;
+
+  for (const role of AUTHENTICATOR_ROLES) {
+    const uid = `uid-${role.toLowerCase()}`;
+    const collectionName = collectionFor(role);
+    const entityId = `${role}-RECORD-1`;
+    const profile = {
+      firebaseUid: uid,
+      isLinked: true,
+      active: true,
+      status: "active",
+      role: firestoreRoleFor(role),
+      [entityFieldFor(role)]: entityId,
+    };
+    const credential = { uid, role, entityId, profileCollection: collectionName };
+    const principal = { uid, role, source: collectionName, data: profile };
+    assert.equal(isAuthenticatorRole(role), true, `${role} must be eligible`);
+    assert.equal(isEligibleAuthenticatorPrincipal(principal, uid), true, `${role} may use the shared issue endpoint`);
+    assert.equal(resolveAuthenticatorProfileRole(profile, collectionName), role, `${role} must resolve from its trusted profile`);
+    assert.equal(isLinkedActiveAuthenticatorProfile(profile, uid), true, `${role} profile must be active and linked`);
+    assert.equal(isLinkedActiveAuthenticatorProfile({ ...profile, status: "inactive" }, uid), false, `${role} inactive profile must be rejected`);
+    assert.equal(isLinkedActiveAuthenticatorProfile({ ...profile, isLinked: false }, uid), false, `${role} unlinked profile must be rejected`);
+    assert.equal(isEligibleAuthenticatorPrincipal({ ...principal, data: { ...profile, status: "inactive" } }, uid), false, `${role} inactive account must not generate a code`);
+    assert.equal(isEligibleAuthenticatorPrincipal({ ...principal, data: { ...profile, isLinked: false } }, uid), false, `${role} unlinked account must not generate a code`);
+    assert.equal(isAuthenticatorCredentialBoundToProfile(credential, profile, collectionName), true, `${role} credential must bind to its own record`);
+    assert.equal(isAuthenticatorCredentialBoundToProfile({ ...credential, role: role === "CUSTOMER" ? "STAFF" : "CUSTOMER" }, profile, collectionName), false, `${role} credential must not cross role boundaries`);
+  }
+});
+
+test("Authenticator code issue and redemption reject inactive, unlinked, and UID-mismatched accounts", () => {
+  const profile = { firebaseUid: "uid-hr", isLinked: true, status: "active", role: "HR", employeeId: "STF-2026-010" };
+  assert.equal(isLinkedActiveAuthenticatorProfile({ ...profile, active: false }, "uid-hr"), false);
+  assert.equal(isLinkedActiveAuthenticatorProfile({ ...profile, status: "terminated" }, "uid-hr"), false);
+  assert.equal(isLinkedActiveAuthenticatorProfile({ ...profile, isLinked: false }, "uid-hr"), false);
+  assert.equal(isLinkedActiveAuthenticatorProfile(profile, "another-uid"), false);
+  assert.equal(isLinkedActiveAuthenticatorProfile(profile, "uid-hr"), true);
+  assert.equal(isAuthenticatorCredentialBoundToProfile({ uid: "uid-hr", role: "HR", entityId: "STF-2026-010", profileCollection: "employees" }, profile, "employees"), true);
 });
