@@ -4,6 +4,7 @@ import cors from "cors";
 
 import { encrypt, decrypt } from "./encryption.js";
 import { auth, firestore } from "./firebaseAdmin.js";
+import { sendContactNotification } from "./contactNotification.js";
 
 import authRoutes from "./api/auth.js";
 import paymentRoutes from "./api/payments.js";
@@ -29,8 +30,6 @@ app.use(cors());
 app.use(express.json());
 
 const PORT = process.env.PORT || 5001;
-
-const mockDatabase = {};
 
 // ==============================
 // HEALTH
@@ -90,63 +89,100 @@ app.use("/api/receipts", customerReceiptRoutes);
 // CONTACT ENCRYPTION
 // ==============================
 
-app.post("/api/contact", (req, res) => {
-  const { name, email, message } = req.body;
+app.post("/api/contact", async (req, res) => {
+  try {
+    const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
+    const email = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
+    const message = typeof req.body?.message === "string" ? req.body.message.trim() : "";
+    const source = typeof req.body?.source === "string" ? req.body.source.trim().slice(0, 80) : "public-website";
+    const idempotencyKey = typeof req.body?.idempotencyKey === "string"
+      ? req.body.idempotencyKey.trim().slice(0, 100)
+      : "";
+    const service = typeof req.body?.service === "string" ? req.body.service.trim().slice(0, 120) : "";
+    const packageName = typeof req.body?.packageName === "string" ? req.body.packageName.trim().slice(0, 120) : "";
+    const submittedAt = new Date();
 
-  if (!message) {
-    return res.status(400).json({
-      error: "Message is required",
+    if (name.length < 2 || name.length > 100) {
+      return res.status(400).json({ success: false, message: "Please enter a valid name." });
+    }
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
+      return res.status(400).json({ success: false, message: "Please enter a valid email address." });
+    }
+
+    if (message.length < 10 || message.length > 5000) {
+      return res.status(400).json({ success: false, message: "Please enter an enquiry between 10 and 5000 characters." });
+    }
+
+    const encryptedPayload = encrypt(message);
+    const entryId = idempotencyKey || `contact-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    const recordRef = firestore.collection("contactEnquiries").doc(entryId);
+
+    await recordRef.set({
+      name,
+      email,
+      source,
+      ...(service ? { service } : {}),
+      ...(packageName ? { packageName } : {}),
+      secureMessage: encryptedPayload,
+      status: "new",
+      createdAt: submittedAt,
+      updatedAt: submittedAt,
+    }, { merge: true });
+
+    console.info("[Contact] Enquiry saved", { id: entryId, source });
+
+    const notification = await sendContactNotification({
+      name,
+      email,
+      message,
+      service,
+      packageName,
+      submittedAt,
+    });
+
+    return res.status(201).json({
+      success: true,
+      notificationSent: notification.sent,
+      message: notification.sent
+        ? "Your enquiry was submitted successfully."
+        : "Your enquiry was saved, but the email notification could not be sent. Please contact contact@airaspark.com if your enquiry is urgent.",
+      id: entryId,
+    });
+  } catch (error) {
+    console.error("[Contact] Enquiry submission failed:", error);
+    return res.status(500).json({
+      success: false,
+      message: "The enquiry could not be saved. Please try again or email contact@airaspark.com.",
     });
   }
-
-  const encryptedPayload = encrypt(message);
-
-  const entryId = Date.now().toString();
-
-  mockDatabase[entryId] = {
-    name,
-    email,
-    secureMessage: encryptedPayload,
-  };
-
-  console.log("Saved Encrypted Data:", mockDatabase[entryId]);
-
-  res.status(201).json({
-    status: "success",
-    message: "Message securely encrypted and saved.",
-    id: entryId,
-  });
 });
 
 // ==============================
 // GET CONTACT
 // ==============================
 
-app.get("/api/contact/:id", (req, res) => {
+app.get("/api/contact/:id", async (req, res) => {
   const entryId = req.params.id;
 
-  const record = mockDatabase[entryId];
-
-  if (!record) {
-    return res.status(404).json({
-      error: "Record not found",
-    });
-  }
-
   try {
+    const recordSnap = await firestore.collection("contactEnquiries").doc(entryId).get();
+    if (!recordSnap.exists) {
+      return res.status(404).json({ success: false, message: "Record not found." });
+    }
+
+    const record = recordSnap.data();
     const decryptedMessage = decrypt(record.secureMessage);
 
-    res.json({
+    return res.json({
+      success: true,
       name: record.name,
       email: record.email,
       message: decryptedMessage,
     });
   } catch (error) {
-    console.error(error);
-
-    res.status(500).json({
-      error: "Failed to decrypt data.",
-    });
+    console.error("[Contact] Failed to retrieve enquiry:", error);
+    return res.status(500).json({ success: false, message: "Failed to decrypt data." });
   }
 });
 

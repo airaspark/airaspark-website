@@ -54,6 +54,7 @@ const categories: Array<{ name: Category; icon: typeof Code2 }> = [
 export default function Pricing() {
   const [activeCategory, setActiveCategory] = useState<Category>("Website Development");
   const [status, setStatus] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const navigate = useNavigate();
 
   const openContact = (service: Category, packageName: string) => {
@@ -62,36 +63,63 @@ export default function Pricing() {
 
   const handleIdeaSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    setStatus("Transmitting...");
+    if (isSubmitting) return;
+
     const form = event.currentTarget;
     const formData = new FormData(form);
+    const fullName = String(formData.get("fullName") || "").trim();
+    const email = String(formData.get("email") || "").trim();
+    const phone = String(formData.get("phone") || "").trim();
+    const problem = String(formData.get("problem") || "").trim();
+    const idea = String(formData.get("idea") || "").trim();
+
+    if (fullName.length < 2) {
+      setStatus("Please enter a valid full name.");
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setStatus("Please enter a valid email address.");
+      return;
+    }
+    if (phone.length < 6) {
+      setStatus("Please enter a valid phone number.");
+      return;
+    }
+    if (problem.length < 10 || idea.length < 10) {
+      setStatus("Please describe the problem and software idea in at least 10 characters each.");
+      return;
+    }
+
+    setIsSubmitting(true);
+    setStatus("Transmitting...");
 
     try {
-      const response = await fetch("https://formsubmit.co/ajax/contact@airaspark.com", {
+      const idempotencyKey = typeof crypto !== "undefined" && "randomUUID" in crypto
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const response = await fetch("/api/contact", {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify({
-          name: formData.get("fullName"),
-          company: formData.get("company"),
-          email: formData.get("email"),
-          phone: formData.get("phone"),
-          problem: formData.get("problem"),
-          softwareIdea: formData.get("idea"),
-          requiredFeatures: formData.get("features"),
-          estimatedBudget: formData.get("budget"),
-          expectedTimeline: formData.get("timeline"),
-          message: `Custom Software enquiry submitted from the Pricing page.\nProblem: ${formData.get("problem")}\nIdea: ${formData.get("idea")}`,
+          name: fullName,
+          email,
+          source: "public-custom-software-form",
+          idempotencyKey,
+          message: `Custom Software enquiry submitted from the Pricing page.\nPhone: ${phone}\nCompany: ${String(formData.get("company") || "Not provided")}\nProblem: ${problem}\nIdea: ${idea}\nRequired features: ${String(formData.get("features") || "Not provided")}\nEstimated budget: ${String(formData.get("budget") || "Not provided")}\nExpected timeline: ${String(formData.get("timeline") || "Not provided")}`,
         }),
       });
-      const data = await response.json();
-      if (data.success) {
-        setStatus("Your idea has been submitted successfully.");
-        form.reset();
-      } else {
-        setStatus("We could not submit your idea. Please try again.");
+      const data = await response.json().catch(() => null);
+
+      if (!response.ok || !data?.success) {
+        throw new Error(data?.message || "We could not submit your idea. Please try again.");
       }
-    } catch {
-      setStatus("Failed to submit your idea. Please try again.");
+
+      setStatus(data.message || "Your enquiry was submitted.");
+      form.reset();
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Failed to submit your idea. Please try again.");
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -178,8 +206,8 @@ export default function Pricing() {
                   <label className="flex flex-col gap-2 text-sm text-[#C2CCDA]">Estimated budget<input name="budget" className="portal-input" placeholder="Optional" /></label>
                   <label className="flex flex-col gap-2 text-sm text-[#C2CCDA]">Expected timeline<input name="timeline" className="portal-input" placeholder="Optional" /></label>
                 </div>
-                <button type="submit" className="mt-6 w-full sm:w-auto flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#4C8DFF] to-[#2563EB] px-7 py-3.5 font-bold hover:-translate-y-0.5 transition-transform shadow-[0_12px_30px_rgba(76,141,255,0.2)]">
-                  Submit Your Idea <ArrowRight className="w-4 h-4" />
+                <button type="submit" disabled={isSubmitting} className="mt-6 w-full sm:w-auto flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#4C8DFF] to-[#2563EB] px-7 py-3.5 font-bold hover:-translate-y-0.5 transition-transform shadow-[0_12px_30px_rgba(76,141,255,0.2)] disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:translate-y-0">
+                  {isSubmitting ? "Transmitting..." : "Submit Your Idea"} <ArrowRight className="w-4 h-4" />
                 </button>
                 {status && <p className="mt-4 rounded-lg border border-[#4C8DFF]/20 bg-[#4C8DFF]/10 px-4 py-3 text-sm text-[#4C8DFF]">{status}</p>}
               </form>
