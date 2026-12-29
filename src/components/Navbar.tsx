@@ -14,8 +14,8 @@ const NAV_SECTIONS = [
 ] as const;
 
 const ROUTE_NAV_LINKS = [
+  { label: "Pricing", path: "/pricing" },
   { label: "Reviews", path: "/review" },
-  
 ] as const;
 
 export default function Navbar() {

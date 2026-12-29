@@ -1,8 +1,24 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 
 export default function Contact() {
   const [formData, setFormData] = useState({ name: '', email: '', message: '' });
   const [status, setStatus] = useState('');
+  const location = useLocation();
+
+  useEffect(() => {
+    const selection = (location.state as { pricingSelection?: { service: string; packageName: string } } | null)?.pricingSelection;
+    if (!selection) return;
+
+    setFormData((current) => ({
+      ...current,
+      message: `I am interested in ${selection.service} — ${selection.packageName}. Please share more details and a quotation.`,
+    }));
+
+    setTimeout(() => {
+      document.getElementById('contact')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 300);
+  }, [location.state]);
 
  const handleSubmit = async (e: React.FormEvent) => {
   e.preventDefault();

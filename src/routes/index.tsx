@@ -75,6 +75,7 @@ import EmployeeLoginHistory from "@/pages/employee/LoginHistory";
 import Authenticator from "@/pages/portal/Authenticator";
 import RoleDashboard from "@/pages/employee/RoleDashboard";
 import EmployeeWorkspace from "@/pages/employee/Workspace";
+import Pricing from "@/pages/Pricing";
 
 const customerNav = [
   { label: "Dashboard", path: "/customer/dashboard", icon: LayoutDashboard },
@@ -173,6 +174,7 @@ export default function AppRoutes() {
       <Route path="/review" element={<Review />} />
       <Route path="/payment" element={<Payment />} />
       <Route path="/thank-you" element={<ThankYou />} />
+      <Route path="/pricing" element={<Pricing />} />
 
       {/* Authentication */}
       <Route element={<AuthLayout />}>
