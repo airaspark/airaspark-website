@@ -100,6 +100,10 @@ app.post("/api/contact", async (req, res) => {
       : "";
     const service = typeof req.body?.service === "string" ? req.body.service.trim().slice(0, 120) : "";
     const packageName = typeof req.body?.packageName === "string" ? req.body.packageName.trim().slice(0, 120) : "";
+    const country = typeof req.body?.country === "string" ? req.body.country.trim().slice(0, 100) : "";
+    const countryCode = typeof req.body?.countryCode === "string" ? req.body.countryCode.trim().toUpperCase().slice(0, 2) : "";
+    const currency = typeof req.body?.currency === "string" ? req.body.currency.trim().toUpperCase().slice(0, 3) : "";
+    const budget = typeof req.body?.budget === "string" ? req.body.budget.trim().slice(0, 100) : "";
     const submittedAt = new Date();
 
     if (name.length < 2 || name.length > 100) {
@@ -114,6 +118,10 @@ app.post("/api/contact", async (req, res) => {
       return res.status(400).json({ success: false, message: "Please enter an enquiry between 10 and 5000 characters." });
     }
 
+    if ((countryCode && !/^[A-Z]{2}$/.test(countryCode)) || (currency && !/^[A-Z]{3}$/.test(currency))) {
+      return res.status(400).json({ success: false, message: "Please select a valid country and currency." });
+    }
+
     const encryptedPayload = encrypt(message);
     const entryId = idempotencyKey || `contact-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     const recordRef = firestore.collection("contactEnquiries").doc(entryId);
@@ -124,6 +132,10 @@ app.post("/api/contact", async (req, res) => {
       source,
       ...(service ? { service } : {}),
       ...(packageName ? { packageName } : {}),
+      ...(country ? { country } : {}),
+      ...(countryCode ? { countryCode } : {}),
+      ...(currency ? { currency } : {}),
+      ...(budget ? { budget } : {}),
       secureMessage: encryptedPayload,
       status: "new",
       createdAt: submittedAt,
@@ -138,6 +150,10 @@ app.post("/api/contact", async (req, res) => {
       message,
       service,
       packageName,
+      country,
+      countryCode,
+      currency,
+      budget,
       submittedAt,
     });
 

@@ -122,7 +122,7 @@ export default function EditStaffModal({
           </select>
 
           {canAssignRoles && (
-            <label className="block text-sm text-gray-400">Employee Role
+            <label className="block text-sm text-gray-400">Staff Role
               <select value={role} onChange={(event) => setRole(event.target.value as typeof role)} className="mt-2 w-full rounded-xl border border-gray-700 bg-gray-800 p-3 text-white">
                 {STAFF_ACCESS_ROLES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
               </select>

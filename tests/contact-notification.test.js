@@ -8,6 +8,10 @@ const enquiry = {
   message: "I am interested in Website Development. Please share more details.",
   service: "Website Development",
   packageName: "Starter Pack",
+  country: "United States",
+  countryCode: "US",
+  currency: "USD",
+  budget: "$131.99 onwards",
   submittedAt: new Date("2026-12-29T12:00:00.000Z"),
 };
 
@@ -36,6 +40,9 @@ test("sends persisted enquiry details to the configured recipient through verifi
   assert.match(sentEmail.text, /Pricing Visitor/);
   assert.match(sentEmail.text, /visitor@example\.com/);
   assert.match(sentEmail.text, /Website Development — Starter Pack/);
+  assert.match(sentEmail.text, /Country: United States \(US\)/);
+  assert.match(sentEmail.text, /Currency: USD/);
+  assert.match(sentEmail.text, /Estimated budget: \$131\.99 onwards USD/);
   assert.match(sentEmail.text, /2026-12-29T12:00:00\.000Z/);
   assert.match(sentEmail.text, /I am interested in Website Development/);
   assert.deepEqual(logger.errorCalls, []);

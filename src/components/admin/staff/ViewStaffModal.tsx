@@ -94,7 +94,7 @@ export default function ViewStaffModal({
           />
 
           <InfoCard
-            title="Employee Role"
+            title="Staff Role"
             value={EMPLOYEE_ROLE_LABELS[staff.role] || "Normal Staff"}
           />
 

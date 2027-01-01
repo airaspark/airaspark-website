@@ -6,7 +6,7 @@ export default function Contact() {
   const [status, setStatus] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const location = useLocation();
-  const pricingSelection = (location.state as { pricingSelection?: { service: string; packageName: string } } | null)?.pricingSelection;
+  const pricingSelection = (location.state as { pricingSelection?: { service: string; packageName: string; country?: string; countryCode?: string; currency?: string; budget?: string } } | null)?.pricingSelection;
 
   useEffect(() => {
     const selection = pricingSelection;

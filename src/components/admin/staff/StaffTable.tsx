@@ -44,7 +44,7 @@ export default function StaffTable({
 
             <th className="px-6 py-5">Status</th>
 
-            <th className="px-6 py-5">Employee Role</th>
+            <th className="px-6 py-5">Staff Role</th>
             <th className="px-6 py-5">Profile</th>
 
             <th className="px-6 py-5 text-center">
